@@ -21,6 +21,7 @@ import { NotFoundPage } from '@/pages/NotFoundPage'
 import { OverviewPage } from '@/pages/OverviewPage'
 import { PlannedModulePage } from '@/pages/PlannedModulePage'
 import { SecurityPage } from '@/pages/SecurityPage'
+import { SetupPage } from '@/pages/SetupPage'
 import { RedisPage } from '@/pages/RedisPage'
 import { RedisEndpointPage } from '@/pages/RedisEndpointPage'
 import { KafkaPage } from '@/pages/KafkaPage'
@@ -39,6 +40,7 @@ const queryClient = new QueryClient({
 
 const router = createBrowserRouter([
   { path: '/login', element: <LoginPage /> },
+  { path: '/setup', element: <SetupPage /> },
   { path: '/login/verify', element: <MfaVerifyPage /> },
   { path: '/mfa/setup', element: <MfaSetupPage /> },
   { path: '/invite', element: <AcceptInvitePage /> },

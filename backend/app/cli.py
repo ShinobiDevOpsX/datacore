@@ -113,6 +113,22 @@ def create_employee(email: str, name: str, role: str | None = None) -> int:
     return 0
 
 
+def setup_code() -> int:
+    """Prints a one-time code for the web setup page (D-113); only while no employee exists."""
+    from app.auth.setup import SetupClosed, issue_code
+
+    with sync_sessions()() as session:
+        try:
+            code, expires = issue_code(session)
+        except SetupClosed:
+            print("Setup is already complete: an employee exists.", file=sys.stderr)
+            return 2
+        session.commit()
+    print(f"Setup code: {code}")
+    print(f"Valid until {expires:%Y-%m-%d %H:%M} UTC, for one use. Enter it on the setup page.")
+    return 0
+
+
 def check_endpoints() -> int:
     """Network and connection check of every active endpoint (14b). Run in a worker, which
     has the engine network and reads endpoint passwords; results are audited as manual
@@ -145,12 +161,15 @@ def main(argv: list[str] | None = None) -> int:
     gr = sub.add_parser("grant-role", help="Break-glass: grant a role org-wide (audited)")
     gr.add_argument("--email", required=True)
     gr.add_argument("--role", required=True)
+    sub.add_parser("setup-code", help="One-time code for the first-admin setup page")
     sub.add_parser("check-endpoints", help="Network and connection check of every endpoint")
     args = parser.parse_args(argv)
     if args.command == "create-employee":
         return create_employee(args.email, args.name, args.role)
     if args.command == "grant-role":
         return grant_role(args.email, args.role)
+    if args.command == "setup-code":
+        return setup_code()
     if args.command == "check-endpoints":
         return check_endpoints()
     return 1

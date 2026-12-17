@@ -70,8 +70,13 @@ while read -r route; do
   [[ -z "$route" ]] && continue
   path="$(sed -E 's/\{[a-z_]+\}/00000000-0000-4000-8000-000000000000/g' <<<"$route")"
   c="$(hcode "$URL$path")"
-  if [[ "$c" == 2* && "$route" != /api/health/* ]]; then open_routes+=" $route=$c"; fi
+  # Public by design: health checks, and whether first-run setup is open (D-113).
+  if [[ "$c" == 2* && "$route" != /api/health/* && "$route" != /api/setup/status ]]; then
+    open_routes+=" $route=$c"
+  fi
 done <"$TMP/get-routes"
+check "setup is closed once an admin exists" "[[ \$(\"\${CURL[@]}\" -s $URL/api/setup/status) == '{\"required\":false}' ]]"
+check "the setup endpoint refuses a new admin once closed" "[[ \$(\"\${CURL[@]}\" -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -H 'Sec-Fetch-Site: same-origin' -d '{\"code\":\"AAAAA-BBBBB-CCCCC-DDDDD\",\"email\":\"x@example.com\",\"display_name\":\"X\",\"password\":\"correct horse battery staple\"}' $URL/api/setup) == 409 ]]"
 check "default deny: no GET route answers without a session ($(wc -l <"$TMP/get-routes") routes)" "[[ -z '$open_routes' ]] || { echo '   open:$open_routes'; false; }"
 
 signin "$ADMIN_EMAIL" "$ADMIN_PW"

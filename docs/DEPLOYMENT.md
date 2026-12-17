@@ -88,7 +88,20 @@ docker compose --env-file production.vars -f compose.prod.yaml up -d --wait
 Startup refuses development defaults in production: non-https or localhost public URL or
 passkey origins, insecure cookies, no SMTP relay, metrics without a token.
 
-**First admin** (run once; the password is prompted, never on the command line):
+**First admin**, either way (both work only while no account exists):
+
+- *From the web (D-113):* open the site; it shows the setup page. Get a one-time code on the
+  server and enter it there with your name, email and password:
+
+  ```bash
+  docker compose --env-file production.vars -f compose.prod.yaml exec api \
+    python -m app.core.bootstrap --inherit -- python -m app.cli setup-code
+  ```
+
+  The code works once and expires after 30 minutes. Once the admin exists, the setup page is
+  gone for good; everyone else joins by invitation.
+
+- *From the command line* (the password is prompted, never on the command line):
 
 ```bash
 docker compose --env-file production.vars -f compose.prod.yaml exec api \

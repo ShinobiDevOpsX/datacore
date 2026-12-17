@@ -12,7 +12,7 @@ Phases come from [SPEC.md §11](SPEC.md#11-development-roadmap). Security rules 
 | 2a | Core auth: employee accounts, Argon2id, server-side sessions, CSRF, login/logout, rate limiting, bootstrap admin, auth audit events, login UI | ✅ Complete: owner accepted 2026-12-14 |
 | 2b | 2FA: TOTP + WebAuthn passkeys, recovery codes, MFA policy enforcement, 2FA UI | ✅ Complete: owner accepted 2026-12-14 |
 | 2c | Employees: invitations, activation/deactivation, roles and environment-scoped grants (wired into `authorize()`), session list/revoke, password reset, account activity, admin UI | ✅ Complete: owner accepted 2026-12-14 |
-| 2d | Entra ID SSO (OIDC + PKCE) | ⏸ Deferred until the owner provides an Entra tenant (D-022) |
+| 2d | Entra ID SSO (OIDC + PKCE) | ⏸ Deferred until the owner provides an Entra tenant (D-022); access-request design decided (D-113) |
 | 3a | Environments, clusters, endpoints (incl. Redpanda), secret references, environment/cluster/endpoint-scoped grants, UI | ✅ Complete: owner accepted 2026-12-14 |
 | 3b | Secret provider (Infisical), connection tests and version detection for all engines, endpoint allowlist, health checks | ✅ Complete: owner accepted 2026-12-14 |
 | 4a | PostgreSQL explorer and monitoring (read-only): databases, schemas, tables, columns, indexes, constraints, sequences, functions, roles, privileges, sessions, locks, statistics, sizes | ✅ Complete: owner accepted 2026-12-14 |
@@ -42,6 +42,7 @@ Phases come from [SPEC.md §11](SPEC.md#11-development-roadmap). Security rules 
 | 14c | Backup, restore, runbooks | ✅ Accepted (D-107) |
 | 14d | Jenkins CI and deploys | ✅ Accepted (D-109); owner setup pending (KI-118) |
 | 14e | Load and security testing, release candidate | ✅ Accepted (D-111) |
+| 15a | First-admin setup page with a one-time server code | ✅ Accepted (D-114) |
 
 ## Phase 0 completion checklist
 - [x] Repository inspected (it was empty apart from the project brief)
@@ -660,6 +661,20 @@ Phases come from [SPEC.md §11](SPEC.md#11-development-roadmap). Security rules 
 | `prod-smoke.sh` (step 4) | 25/25: Traefik healthy and serving HTTPS on the bind address only; HTTP → HTTPS redirect; HSTS and CSP; TLS 1.1 and older refused; only Traefik publishes ports, no Docker socket mounted; the API records the client address Traefik saw, never a forged X-Forwarded-For; all 14a checks still pass |
 | `check-endpoints` (integration) | healthy endpoint → network ok, healthy, audited as `endpoint.test` by system; closed port → unreachable, skipped; off-allowlist host → not allowed; CLI exits 1 while anything is unhealthy and prints no password |
 | Not testable locally | Let's Encrypt issuance via Cloudflare (needs the real domain and token); TLS to real engines (none use TLS yet, KI-011/KI-032) |
+
+## Phase 15a checklist
+- [x] `setup_code` table (migration 0026) and `app.cli setup-code`
+- [x] `GET /api/setup/status`, `POST /api/setup` (code check, admin grant, sign-in, audit)
+- [x] Setup page; sign-in page sends a fresh install there
+- [x] Release checks: status route allowed as public; setup closed once an admin exists
+
+## Phase 15a test results (2026-12-17)
+| Check | Result |
+|---|---|
+| Targeted backend run (lint, mypy, alembic check, `test_setup.py`, `test_auth_flow.py`, unit) | 117 passed; 6 new: admin created and setup closed for good, no or wrong code refused and counted (5-try limit), expired code, weak password or bad email keeps the code, cross-site refused, 4 concurrent attempts create exactly one admin |
+| Frontend type-check, build, lint | ✅ |
+| Browser, fresh demo stack | sign-in page leads to setup; wrong code refused; right code creates the admin and opens 2FA enrolment; afterwards setup is closed (page redirects, status false, `setup-code` refuses); audit shows code issued, denied attempt, employee created, setup complete, login |
+| `test.sh` (full, scans) | 256 backend tests passed (first run: the migration-revision test still expected 0025; updated to 0026 and to check the new table); ruff, mypy, alembic check clean; frontend OK; dev stack OK; production smoke 45/45; gitleaks no leaks; Trivy and SBOM "Scans passed"; "All checks passed" |
 
 ## Phase 14e checklist
 - [x] Black-box security checks against the production stack (TLS, headers, cookies, default deny, CSRF, cross-site, errors, body size, scoped Viewer, rate limits)

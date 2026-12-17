@@ -47,3 +47,20 @@ class AuthSession(Base):
     # Pending WebAuthn challenge (base64url) for this session; single use, short-lived.
     webauthn_challenge: Mapped[str | None] = mapped_column(Text)
     webauthn_challenge_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class SetupCode(Base):
+    """The one-time code for creating the first admin from the web (D-113). At most one row;
+    only the SHA-256 of the code is stored. Issued by `app.cli setup-code` while no employee
+    exists, and deleted when setup completes."""
+
+    __tablename__ = "setup_code"
+    __table_args__ = (CheckConstraint("id = 1", name="single_row"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
+    code_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    failed_attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )

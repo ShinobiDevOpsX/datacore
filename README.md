@@ -40,16 +40,25 @@ in containers. Run the commands from the repository root.
    docker compose -f deployment/compose.yaml up -d --build --wait
    ```
 
-3. Create the first admin. There is no sign-up page and no default account; the command asks
-   for a password:
+3. Open <http://localhost:8080>. On a fresh install it shows the setup page for the first
+   admin. Get a one-time setup code on the server and enter it there with your name, email
+   and password:
+
+   ```bash
+   docker compose -f deployment/compose.yaml exec api python -m app.cli setup-code
+   ```
+
+   The code works once and expires after 30 minutes. You're then signed in and asked to set
+   up two-factor authentication. After that the setup page is gone for good: there is no
+   self sign-up, and admins invite everyone else from the Employees page.
+
+4. Alternatively, create the first admin from the command line (it asks for a password):
 
    ```bash
    docker compose -f deployment/compose.yaml exec api python -m app.cli create-employee --email you@example.com --name "Your Name" --role admin
    ```
 
-4. Open <http://localhost:8080> and sign in; you'll be asked to set up two-factor
-   authentication. Emails (invitations, password resets) are caught by Mailpit at
-   <http://localhost:8025>.
+Emails (invitations, password resets) are caught by Mailpit at <http://localhost:8025>.
 
 Ports listen on localhost only. If 8080, 8000 or 8025 are taken, set `DATACORE_DEV_WEB_PORT`,
 `DATACORE_DEV_API_PORT` or `DATACORE_DEV_MAIL_PORT` before starting.

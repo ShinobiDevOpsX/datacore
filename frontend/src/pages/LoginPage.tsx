@@ -4,6 +4,7 @@ import { Link, Navigate, useNavigate, useSearchParams } from 'react-router'
 import { Card, CardTitle } from '@/components/ui/card'
 import { pathForState, safeNext } from '@/features/auth/routing'
 import { useLogin, useSession } from '@/features/auth/useSession'
+import { useSetupStatus } from '@/features/auth/useSetupStatus'
 import { ApiError } from '@/services/api'
 
 function errorMessage(err: unknown): string {
@@ -23,7 +24,11 @@ export function LoginPage() {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
 
+  const setup = useSetupStatus()
+
   if (session) return <Navigate to={pathForState(session.mfa.state, next)} replace />
+  // A fresh install has no accounts: send the first visitor to setup instead.
+  if (setup.data?.required) return <Navigate to="/setup" replace />
 
   function onSubmit(e: FormEvent) {
     e.preventDefault()
