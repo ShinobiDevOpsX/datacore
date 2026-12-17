@@ -130,7 +130,8 @@ function summary(o: Overview, u: PgUser) {
   )
 }
 
-function PlanView({ plan }: { plan: Plan }) {
+/** The exact statements a change will run, grouped by database (shared with ClickHouse, 17b). */
+export function PlanView({ plan }: { plan: Pick<Plan, 'statements' | 'notes'> }) {
   const groups = useMemo(() => {
     const m = new Map<string, string[]>()
     for (const s of plan.statements) {

@@ -23,6 +23,7 @@ KIND_BY_OP: dict[str, dict[str, str]] = {
         "create_user": _ACCESS, "create_role": _ACCESS, "set_login": _ACCESS,
         "grant_role": _ACCESS, "revoke_role": _ACCESS, "grant": _ACCESS, "revoke": _ACCESS,
         "rotate_password": _CREDENTIAL,
+        "create_user_with_access": _ACCESS, "set_user_access": _ACCESS, "drop_user": _ACCESS,
         # A TTL can shorten how long rows are kept; the expression can't be compared
         # reliably, so every TTL change counts as a possible reduction (D-097).
         "set_ttl": "retention_reduction",

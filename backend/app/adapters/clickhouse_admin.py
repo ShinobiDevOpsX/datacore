@@ -9,7 +9,9 @@ Safety rules, enforced here regardless of who asks:
   touches its own logins or users defined in config files.
 - Passwords are generated here and sent as a SHA-256 hash (`IDENTIFIED WITH sha256_hash`),
   so the plain text never reaches the server's query log; returned once, never stored.
-- Shortening or adding a TTL deletes data: it needs `confirm_data_loss` (D-061)."""
+- Shortening or adding a TTL deletes data: it needs `confirm_data_loss` (D-061).
+
+The simple Users tab (Phase 17b) lives in `clickhouse_users`; its ops are registered here."""
 
 from __future__ import annotations
 
@@ -227,6 +229,8 @@ def apply(t: Target, op: str, raw: dict[str, Any], protected: set[str]) -> dict[
     from clickhouse_connect.driver.exceptions import ClickHouseError
 
     p = validate(op, raw)
+    if op in users.PARAMS:
+        return users.apply(t, op, p, protected)
     with connect(t, readonly=False) as client:
         try:
             return _apply(client, _Guard(client, protected), op, p)
@@ -411,3 +415,15 @@ def audit_detail(op: str, raw: dict[str, Any]) -> dict[str, Any]:
     except ProbeError:
         return {"op": op}
     return {"op": op, **p.model_dump()}
+
+
+from app.adapters import clickhouse_users as users  # noqa: E402  (it imports the names above)
+
+PARAMS.update(users.PARAMS)
+PERMISSION.update(users.PERMISSION)
+# Reads and previews change nothing: allowed everywhere, not audited.
+ALLOWED_ON_PRODUCTION = ALLOWED_ON_PRODUCTION | users.READS
+UNAUDITED = UNAUDITED | users.READS
+NEEDS_MANAGE_LOGIN = NEEDS_MANAGE_LOGIN | users.NEEDS_MANAGE_LOGIN
+# These may touch every database: the API waits longer for them.
+SLOW_OPS = frozenset(users.PARAMS)
