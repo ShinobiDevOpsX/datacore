@@ -176,6 +176,9 @@ def test_explorer(engine: Any, sample: None, worker: None) -> None:  # noqa: F81
         users = _ok(b.get(f"{url}/acl_users"))["rows"]
         reader = next(u for u in users if u["name"] == "dc_reader")
         assert "passwords" not in reader and "reader-pw-1" not in json.dumps(users)
+        # The page hides change controls on users the change guard refuses (D-128).
+        assert reader["protected"] is None
+        assert next(u for u in users if u["name"] == "default")["protected"]
         clients = _ok(b.get(f"{url}/clients"))["rows"]
         assert any(c["is_datacore"] for c in clients)
         slow = _ok(b.get(f"{url}/slowlog"))["rows"]

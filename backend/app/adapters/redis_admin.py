@@ -325,6 +325,20 @@ def _acl_view(u: dict[str, Any]) -> dict[str, Any]:
     return {k: _words(u.get(k)) for k in ("flags", "categories", "commands", "keys", "channels")}
 
 
+LOGIN_PROTECTED = "DataCore doesn't change the default user or the logins it connects with."
+
+
+def protected_reason(name: str, user: dict[str, Any], logins: set[str]) -> str | None:
+    """Why DataCore won't change this ACL user, or None. The guard refuses the same users,
+    so the page can hide the controls (it never decides on its own)."""
+    if name == "default" or name in logins:
+        return "DataCore's own login or the default user"
+    view = _acl_view(user)
+    if {*view["flags"], *view["categories"], *view["commands"]} & set(_ADMIN_RULES):
+        return "administrative rights"
+    return None
+
+
 class _Guard:
     def __init__(self, client: Any, protected: set[str]) -> None:
         self.client = client
@@ -333,15 +347,13 @@ class _Guard:
 
     def acl_user(self, name: str) -> dict[str, Any]:
         if name in self.protected:
-            raise ProbeError(
-                "DataCore doesn't change the default user or the logins it connects with."
-            )
+            raise ProbeError(LOGIN_PROTECTED)
         u = self.client.acl_getuser(name)
         if not u:
             raise ProbeError(f"ACL user {name!r} doesn't exist.")
         view = _acl_view(u)
-        rules = {*view["flags"], *view["categories"], *view["commands"]}
-        if rules & set(_ADMIN_RULES):
+        reason = protected_reason(name, u, self.logins)
+        if reason is not None:
             raise ProbeError(f"{name!r} has administrative rights; change it outside DataCore.")
         return view
 

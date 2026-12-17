@@ -421,7 +421,17 @@ function AclUsers({ ep }: { ep: RedisEndpoint }) {
             { key: 'commands', label: 'Commands', render: list('commands') },
             { key: 'keys', label: 'Keys', render: list('keys') },
             { key: 'channels', label: 'Channels', render: list('channels') },
-            ...(mayChange ? [{ key: 'actions', label: '', render: (r: Row) => <AclUserActions endpointId={id} row={r} /> }] : []),
+            ...(mayChange ? [{ key: 'actions', label: '', render: (r: Row) =>
+                      r.protected ? (
+                        <span className="text-xs text-muted-foreground" title={`Not changed from DataCore: ${String(r.protected)}`}>
+                          Protected
+                        </span>
+                      ) : (
+                        <AclUserActions endpointId={id} row={r} />
+                      ),
+                  },
+                ]
+              : []),
           ]}
         />
       </QueryState>

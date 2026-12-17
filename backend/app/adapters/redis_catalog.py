@@ -326,13 +326,18 @@ def _replication(c: Any, p: dict[str, Any]) -> dict[str, Any]:
 def _acl_users(c: Any, p: dict[str, Any]) -> dict[str, Any]:
     import redis
 
+    from app.adapters.redis_admin import protected_reason
+
+    logins = {x for x in p.pop("_logins", ()) if x}
     try:
         names = c.acl_users()[:PAGE]
         rows = []
         for n in names:
             u = c.acl_getuser(n) or {}
             u.pop("passwords", None)  # hashes are never shown
-            rows.append({"name": show(n), **show(u)})
+            name = show(n)
+            reason = protected_reason(name if isinstance(name, str) else "", u, logins)
+            rows.append({"name": name, **show(u), "protected": reason})
     except redis.ResponseError as exc:
         msg = str(exc)
         if "NOPERM" in msg or "no permissions" in msg.lower():
@@ -400,13 +405,17 @@ def check_params(op: Op, params: dict[str, str]) -> dict[str, Any]:
     return out
 
 
-def run(t: Target, name: str, params: dict[str, str]) -> dict[str, Any]:
+def run(
+    t: Target, name: str, params: dict[str, str], logins: tuple[str | None, ...] = ()
+) -> dict[str, Any]:
     import redis
 
     op = OPS.get(name)
     if op is None:
         raise ProbeError("Unknown operation.")
     p = check_params(op, params)
+    if name == "acl_users":
+        p["_logins"] = logins
     try:
         with connect(t, p.pop("db", 0)) as client:
             result = op.fn(client, p)
