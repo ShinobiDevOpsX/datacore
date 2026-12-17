@@ -20,6 +20,9 @@ class Role(Base):
     built_in: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     # Anyone holding this role must use MFA, even if the global policy doesn't require it.
     mfa_required: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    # Custom roles only (16b): archived roles can't be granted any more; existing grants keep
+    # working until revoked.
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class RolePermission(Base):

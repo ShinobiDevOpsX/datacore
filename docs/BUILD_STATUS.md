@@ -44,7 +44,7 @@ Phases come from [SPEC.md §11](SPEC.md#11-development-roadmap). Security rules 
 | 14e | Load and security testing, release candidate | ✅ Accepted (D-111) |
 | 15a | First-admin setup page with a one-time server code | ✅ Accepted (D-114) |
 | 16a | Settings page (view only) and integration tests | ✅ Accepted (D-118) |
-| 16b | Custom roles | ⏸ After 16a |
+| 16b | Custom roles | ✅ Accepted (D-120) |
 | 16c | Policies editable in the UI | ⏸ After 16b |
 
 ## Phase 0 completion checklist
@@ -664,6 +664,20 @@ Phases come from [SPEC.md §11](SPEC.md#11-development-roadmap). Security rules 
 | `prod-smoke.sh` (step 4) | 25/25: Traefik healthy and serving HTTPS on the bind address only; HTTP → HTTPS redirect; HSTS and CSP; TLS 1.1 and older refused; only Traefik publishes ports, no Docker socket mounted; the API records the client address Traefik saw, never a forged X-Forwarded-For; all 14a checks still pass |
 | `check-endpoints` (integration) | healthy endpoint → network ok, healthy, audited as `endpoint.test` by system; closed port → unreachable, skipped; off-allowlist host → not allowed; CLI exits 1 while anything is unhealthy and prints no password |
 | Not testable locally | Let's Encrypt issuance via Cloudflare (needs the real domain and token); TLS to real engines (none use TLS yet, KI-011/KI-032) |
+
+## Phase 16b checklist
+- [x] `role.manage` permission (Admin) and `role.archived_at`, migration 0028
+- [x] Create, edit, archive, restore and delete custom roles (`access/roles.py`, `/api/roles`), with escalation, self-change, last-admin and holder checks; audited before/after
+- [x] Archived roles refused for new grants and hidden from the role pickers
+- [x] Roles page: list with holders, permission picker grouped by area (permissions you don't hold are locked)
+
+## Phase 16b test results (2026-12-17)
+| Check | Result |
+|---|---|
+| Targeted backend run (lint, mypy, alembic check, downgrade to 0027 and back, `test_custom_roles.py`, `test_access_flow.py`, `test_audit_db.py`, `test_settings.py`, unit) | ✅ 124 passed |
+| Frontend type-check, build, lint | ✅ |
+| Full suite (`ci.sh test`) | 264 backend tests passed; frontend OK. First run: the dev-stack E2E check expecting "No networks are allowed" failed because `deployment/.env` now sets an endpoint allowlist for staging (another session's work, not 16b). Re-run with `DATACORE_ENDPOINT_ALLOWED_NETWORKS='[]'` for the test stack: dev E2E and production smoke passed. gitleaks then flagged 3 values, all in `deployment/secrets/dev-secrets.json` (git-ignored staging passwords file, never committed); Trivy (filesystem and images) and SBOMs run separately: passed |
+| Browser, fresh demo stack (port 18080) | Roles in the sidebar; built-in roles listed read-only with holder counts; created, edited, archived (hidden from the invite role picker), restored and deleted a custom role; permissions grouped by area; five `role.*` audit events recorded |
 
 ## Phase 16a checklist
 - [x] `settings.read` permission (Admin), migration 0027

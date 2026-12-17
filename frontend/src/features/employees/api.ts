@@ -9,6 +9,7 @@ import type {
   LinkResult,
   PermissionDef,
   Role,
+  RoleInput,
   SessionRow,
 } from '@/types/employees'
 
@@ -87,3 +88,24 @@ export function useRevokeGrant(id: string) {
     onSuccess: done,
   })
 }
+
+// Custom roles (16b). Changes alter what holders can do, so employee views refresh too.
+function useRoleMutation<V>(fn: (v: V) => Promise<unknown>) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: fn,
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['roles'] })
+      void qc.invalidateQueries({ queryKey: KEY })
+    },
+  })
+}
+
+export const useCreateRole = () => useRoleMutation((v: RoleInput) => apiPost<Role>('/roles', v))
+export const useUpdateRole = () =>
+  useRoleMutation(({ id, ...v }: Partial<RoleInput> & { id: string }) => apiRequest<Role>('PATCH', `/roles/${id}`, v))
+export const useArchiveRole = () =>
+  useRoleMutation(({ id, archived }: { id: string; archived: boolean }) =>
+    apiPost<Role>(`/roles/${id}/${archived ? 'archive' : 'restore'}`),
+  )
+export const useDeleteRole = () => useRoleMutation((id: string) => apiRequest<null>('DELETE', `/roles/${id}`))

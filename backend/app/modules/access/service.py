@@ -259,6 +259,8 @@ async def add_grant(
         role = (await db.execute(select(Role).where(Role.key == role_key))).scalar_one_or_none()
         if role is None:
             raise AccessError("Unknown role.")
+        if role.archived_at is not None and effect == "allow":
+            raise AccessError("This role is archived and can't be granted.")
         granted = await _permissions_of(db, role.id)
     else:
         assert permission is not None

@@ -40,12 +40,22 @@ export interface Grant {
 }
 
 export interface Role {
+  id: string
   key: string
   name: string
   description: string
   built_in: boolean
   mfa_required: boolean
   permissions: string[]
+  archived: boolean
+  holders: number
+}
+
+export interface RoleInput {
+  name: string
+  description: string
+  permissions: string[]
+  mfa_required: boolean
 }
 
 export interface PermissionDef {

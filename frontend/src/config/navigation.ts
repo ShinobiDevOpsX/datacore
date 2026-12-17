@@ -7,6 +7,7 @@ import {
   LayoutDashboard,
   type LucideIcon,
   Radio,
+  KeyRound,
   Server,
   Settings,
   ShieldCheck,
@@ -33,6 +34,7 @@ export const isDelivered = (item: NavItem) => item.phase <= DELIVERED_PHASE
 export const NAV_ITEMS: NavItem[] = [
   { path: '/', label: 'Overview', icon: LayoutDashboard, phase: 1 },
   { path: '/employees', label: 'Employees & Access', icon: Users, phase: 2, permission: 'employee.read' },
+  { path: '/roles', label: 'Roles', icon: KeyRound, phase: 16, permission: 'employee.read' },
   { path: '/environments', label: 'Environments', icon: Server, phase: 3 },
   { path: '/postgresql', label: 'PostgreSQL', icon: Database, phase: 4 },
   { path: '/clickhouse', label: 'ClickHouse', icon: Database, phase: 5 },

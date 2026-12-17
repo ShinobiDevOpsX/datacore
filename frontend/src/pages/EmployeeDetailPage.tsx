@@ -120,7 +120,7 @@ function GrantsCard({ id, canGrant }: { id: string; canGrant: boolean }) {
           <select aria-label="Grant value" className={select} value={value} onChange={(e) => setValue(e.target.value)}>
             <option value="">Choose…</option>
             {kind === 'role'
-              ? (roles.data ?? []).map((r) => <option key={r.key} value={r.key}>{r.name}</option>)
+              ? (roles.data ?? []).filter((r) => !r.archived).map((r) => <option key={r.key} value={r.key}>{r.name}</option>)
               : (perms.data ?? []).map((p) => <option key={p.key} value={p.key} title={p.description}>{p.key}</option>)}
           </select>
           <select aria-label="Scope" className={select} value={envId} onChange={(e) => { setEnvId(e.target.value); setSubScope('') }}>

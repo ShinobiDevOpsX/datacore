@@ -9,8 +9,10 @@ from fastapi import APIRouter, HTTPException, status
 from pydantic import BaseModel, Field
 
 from app.auth.deps import DbDep, PrincipalDep, SettingsDep
+from app.modules.access import roles as roles_service
 from app.modules.access import service as access
 from app.modules.access.catalog import PERMISSIONS
+from app.modules.access.models import Role
 from app.modules.audit.models import AuditEvent
 from app.modules.employees import admin
 from app.modules.employees.models import Employee
@@ -83,12 +85,30 @@ class GrantOut(BaseModel):
 
 
 class RoleOut(BaseModel):
+    id: UUID
     key: str
     name: str
     description: str
     built_in: bool
     mfa_required: bool
     permissions: list[str]
+    archived: bool
+    # People with any grant of the role (allow or deny, any scope).
+    holders: int
+
+
+class RoleIn(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    description: str = Field(default="", max_length=500)
+    permissions: list[str] = Field(min_length=1, max_length=200)
+    mfa_required: bool = True
+
+
+class RoleUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=100)
+    description: str | None = Field(default=None, max_length=500)
+    permissions: list[str] | None = Field(default=None, min_length=1, max_length=200)
+    mfa_required: bool | None = None
 
 
 class PermissionOut(BaseModel):
@@ -175,17 +195,91 @@ def session_rows(sessions: list[Any], current: UUID | None = None) -> list[Sessi
 @router.get("/roles", response_model=list[RoleOut])
 async def roles(principal: PrincipalDep, db: DbDep) -> list[RoleOut]:
     await access.check(db, principal.actor, "employee.read")
-    return [
-        RoleOut(
-            key=r.key,
-            name=r.name,
-            description=r.description,
-            built_in=r.built_in,
-            mfa_required=r.mfa_required,
-            permissions=perms,
+    counts = await roles_service.holders(db)
+    return [_role_out(r, perms, counts.get(r.id, 0)) for r, perms in await access.list_roles(db)]
+
+
+def _role_out(r: Role, perms: list[str] | set[str], holders: int) -> RoleOut:
+    return RoleOut(
+        id=r.id,
+        key=r.key,
+        name=r.name,
+        description=r.description,
+        built_in=r.built_in,
+        mfa_required=r.mfa_required,
+        permissions=sorted(perms),
+        archived=r.archived_at is not None,
+        holders=holders,
+    )
+
+
+async def _one_role(db: DbDep, role: Role) -> RoleOut:
+    perms = await roles_service.permissions_of(db, role.id)
+    return _role_out(role, perms, (await roles_service.holders(db)).get(role.id, 0))
+
+
+# Custom roles (16b). The service checks role.manage and that you hold every permission.
+
+
+@router.post("/roles", response_model=RoleOut, status_code=201)
+async def create_role(body: RoleIn, principal: PrincipalDep, db: DbDep) -> RoleOut:
+    try:
+        role = await roles_service.create_role(
+            db,
+            principal.actor,
+            name=body.name,
+            description=body.description,
+            permissions=body.permissions,
+            mfa_required=body.mfa_required,
         )
-        for r, perms in await access.list_roles(db)
-    ]
+    except access.AccessError as exc:
+        raise _bad(exc) from None
+    return await _one_role(db, role)
+
+
+@router.patch("/roles/{role_id}", response_model=RoleOut)
+async def update_role(
+    role_id: UUID, body: RoleUpdate, principal: PrincipalDep, db: DbDep
+) -> RoleOut:
+    try:
+        role = await roles_service.update_role(
+            db,
+            principal.actor,
+            role_id,
+            name=body.name,
+            description=body.description,
+            permissions=body.permissions,
+            mfa_required=body.mfa_required,
+        )
+    except access.AccessError as exc:
+        raise _bad(exc) from None
+    return await _one_role(db, role)
+
+
+@router.post("/roles/{role_id}/archive", response_model=RoleOut)
+async def archive_role(role_id: UUID, principal: PrincipalDep, db: DbDep) -> RoleOut:
+    try:
+        role = await roles_service.set_archived(db, principal.actor, role_id, True)
+    except access.AccessError as exc:
+        raise _bad(exc) from None
+    return await _one_role(db, role)
+
+
+@router.post("/roles/{role_id}/restore", response_model=RoleOut)
+async def restore_role(role_id: UUID, principal: PrincipalDep, db: DbDep) -> RoleOut:
+    try:
+        role = await roles_service.set_archived(db, principal.actor, role_id, False)
+    except access.AccessError as exc:
+        raise _bad(exc) from None
+    return await _one_role(db, role)
+
+
+@router.delete("/roles/{role_id}", status_code=204)
+async def delete_role(role_id: UUID, principal: PrincipalDep, db: DbDep) -> None:
+    try:
+        await roles_service.delete_role(db, principal.actor, role_id)
+    except access.AccessError as exc:
+        raise _bad(exc) from None
 
 
 @router.get("/permissions", response_model=list[PermissionOut])

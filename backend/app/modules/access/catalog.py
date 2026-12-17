@@ -236,6 +236,11 @@ PERMISSIONS: dict[str, PermissionDef] = {
             org_only=False,
         ),
         PermissionDef(
+            "role.manage",
+            "Create, edit, archive and delete custom roles, using only permissions you hold"
+            " yourself.",
+        ),
+        PermissionDef(
             "settings.read",
             "See the Settings page: integration status and tests, effective policies and the"
             " audit log size (never secret values).",

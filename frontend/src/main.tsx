@@ -6,6 +6,7 @@ import { isDelivered, NAV_ITEMS } from '@/config/navigation'
 import { RequireAuth } from '@/features/auth/RequireAuth'
 import { AppShell } from '@/layouts/AppShell'
 import { EmployeeDetailPage } from '@/pages/EmployeeDetailPage'
+import { RolesPage } from '@/pages/RolesPage'
 import { EmployeesPage } from '@/pages/EmployeesPage'
 import { EnvironmentDetailPage } from '@/pages/EnvironmentDetailPage'
 import { EnvironmentsPage } from '@/pages/EnvironmentsPage'
@@ -57,6 +58,7 @@ const router = createBrowserRouter([
           { path: 'account/security', element: <SecurityPage /> },
           { path: 'employees', element: <EmployeesPage /> },
           { path: 'employees/:id', element: <EmployeeDetailPage /> },
+          { path: 'roles', element: <RolesPage /> },
           { path: 'environments', element: <EnvironmentsPage /> },
           { path: 'environments/:id', element: <EnvironmentDetailPage /> },
           { path: 'postgresql', element: <PostgresPage /> },
