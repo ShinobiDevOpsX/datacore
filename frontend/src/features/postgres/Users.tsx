@@ -2,7 +2,7 @@
  * Every change is previewed first; the server applies exactly the previewed plan. */
 import { useQuery } from '@tanstack/react-query'
 import { Pencil, RefreshCw, Trash2, UserPlus } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardTitle } from '@/components/ui/card'
 import { Button, ErrorText, Field, Input } from '@/components/ui/form'
@@ -438,6 +438,11 @@ export function UsersTab({ ep }: { ep: PgEndpoint }) {
   const mayChange = !ep.changes_blocked
   const overview = useOverview(ep.id, ep.permissions.includes('postgres.read'))
   const [action, setAction] = useState<Action>()
+  const formRef = useRef<HTMLDivElement>(null)
+  // The form opens below a possibly long user list: bring it into view.
+  useEffect(() => {
+    if (action) formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }, [action])
   const [showNoLogin, setShowNoLogin] = useState(false)
   const [done, setDone] = useState<string>()
   const o = overview.data
@@ -553,27 +558,29 @@ export function UsersTab({ ep }: { ep: PgEndpoint }) {
           objects). Group roles, memberships and single grants are under Roles &amp; privileges.
         </p>
       </Card>
-      {o && action?.kind === 'create' && <AccessForm ep={ep} overview={o} onDone={() => close()} onCancel={() => close()} />}
-      {o && action?.kind === 'edit' && target && (
-        <AccessForm
-          key={target.name}
-          ep={ep}
-          overview={o}
-          user={target}
-          onDone={() => close(`Access of ${target.name} updated.`)}
-          onCancel={() => close()}
-        />
-      )}
-      {o && action?.kind === 'delete' && target && (
-        <DeleteUser
-          key={target.name}
-          ep={ep}
-          overview={o}
-          user={target}
-          onDone={() => close(`User ${target.name} deleted.`)}
-          onCancel={() => close()}
-        />
-      )}
+      <div ref={formRef} className="scroll-mt-4 space-y-4">
+        {o && action?.kind === 'create' && <AccessForm ep={ep} overview={o} onDone={() => close()} onCancel={() => close()} />}
+        {o && action?.kind === 'edit' && target && (
+          <AccessForm
+            key={target.name}
+            ep={ep}
+            overview={o}
+            user={target}
+            onDone={() => close(`Access of ${target.name} updated.`)}
+            onCancel={() => close()}
+          />
+        )}
+        {o && action?.kind === 'delete' && target && (
+          <DeleteUser
+            key={target.name}
+            ep={ep}
+            overview={o}
+            user={target}
+            onDone={() => close(`User ${target.name} deleted.`)}
+            onCancel={() => close()}
+          />
+        )}
+      </div>
     </div>
   )
 }
