@@ -218,7 +218,7 @@ def test_settings_page_survives_a_silent_worker(
 ) -> None:
     _, admin = make(engine, "admin")
     monkeypatch.setattr(rpc, "dispatch", lambda *_: None)  # nobody answers
-    monkeypatch.setattr(settings_api, "DESCRIBE_WAIT", 1.0)
+    # The real wait: a shorter one hid a Redis socket timeout that turned this into a 500.
     with Browser(**stack) as b:
         signed_in(b, admin)
         page = _ok(b.get("/api/settings"))

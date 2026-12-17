@@ -14,8 +14,6 @@ from sqlalchemy import select
 
 from app.adapters.base import ProbeError
 from app.adapters.sql_workspace import (
-    DEFAULT_ROWS,
-    DEFAULT_TIMEOUT,
     MAX_ROWS,
     MAX_TIMEOUT,
     check_write,
@@ -56,6 +54,24 @@ class SqlEndpoint(BaseModel):
     # Approval writes need here under the environment's policy (destructive ones may need
     # more): none, single or dual (D-097).
     write_approval: str = "none"
+
+
+class SqlDefaults(BaseModel):
+    row_limit: int
+    timeout_seconds: int
+    max_rows: int
+    max_timeout_seconds: int
+
+
+@router.get("/sql/defaults", response_model=SqlDefaults)
+async def sql_defaults(principal: PrincipalDep, settings: SettingsDep) -> SqlDefaults:
+    """The workspace's starting row limit and timeout, set on the Settings page (16c)."""
+    return SqlDefaults(
+        row_limit=min(settings.default_result_limit, MAX_ROWS),
+        timeout_seconds=min(settings.query_timeout_seconds, MAX_TIMEOUT),
+        max_rows=MAX_ROWS,
+        max_timeout_seconds=MAX_TIMEOUT,
+    )
 
 
 @router.get("/sql/endpoints", response_model=list[SqlEndpoint])
@@ -101,8 +117,9 @@ class QueryIn(BaseModel):
     endpoint_id: UUID
     sql: str = Field(min_length=1)
     database: str | None = Field(default=None, min_length=1, max_length=128)
-    row_limit: int = Field(default=DEFAULT_ROWS, ge=1, le=MAX_ROWS)
-    timeout_seconds: int = Field(default=DEFAULT_TIMEOUT, ge=1, le=MAX_TIMEOUT)
+    # Left out: the defaults set on the Settings page (16c).
+    row_limit: int | None = Field(default=None, ge=1, le=MAX_ROWS)
+    timeout_seconds: int | None = Field(default=None, ge=1, le=MAX_TIMEOUT)
     # Chosen by the page so it can cancel while the query runs; a used ID is refused.
     query_id: UUID | None = None
     # Writes (Phase 8b): the token from the preview and the typed confirmation phrase.
@@ -241,6 +258,8 @@ async def run_query(
 ) -> dict[str, Any]:
     response.headers["Cache-Control"] = "no-store"
     actor = principal.actor  # before endpoint_for ends the transaction
+    row_limit = body.row_limit or min(settings.default_result_limit, MAX_ROWS)
+    timeout = body.timeout_seconds or min(settings.query_timeout_seconds, MAX_TIMEOUT)
     if len(body.sql.encode()) > MAX_QUERY_BYTES:
         raise refused("Queries are limited to 20 KB.")
     ep = await _usable(db, actor, body.endpoint_id, "sql.query")
@@ -288,17 +307,15 @@ async def run_query(
         "endpoint_id": str(body.endpoint_id),
         "sql": body.sql,
         "database": body.database,
-        "row_limit": body.row_limit,
-        "timeout": body.timeout_seconds,
+        "row_limit": row_limit,
+        "timeout": timeout,
         "mode": body.mode,
         "plan": body.plan_token,
         "confirm": body.confirm,
         "approval_id": str(body.approval_id) if body.approval_id else None,
     }
     permission = "sql.write" if body.mode == "write" else "sql.query"
-    return await ask_worker(
-        settings, "datacore.sql.query", payload, permission, wait=body.timeout_seconds + 20
-    )
+    return await ask_worker(settings, "datacore.sql.query", payload, permission, wait=timeout + 20)
 
 
 @router.post("/sql/queries/{query_id}/cancel")

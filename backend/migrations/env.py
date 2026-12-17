@@ -11,6 +11,7 @@ import app.modules.environments.models
 import app.modules.migrations.models
 import app.modules.monitoring.models
 import app.modules.retention.models
+import app.modules.settings.models
 import app.modules.sql.models
 import app.modules.transfers.models
 import app.workers.models  # noqa: F401

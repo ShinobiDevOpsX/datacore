@@ -75,6 +75,17 @@ export interface QueryInput {
   approval_id?: string
 }
 
+export interface SqlDefaults {
+  row_limit: number
+  timeout_seconds: number
+  max_rows: number
+  max_timeout_seconds: number
+}
+
+// Starting row limit and timeout, set on the Settings page (16c).
+export const useSqlDefaults = () =>
+  useQuery({ queryKey: ['sql', 'defaults'], queryFn: () => apiGet<SqlDefaults>('/sql/defaults') })
+
 export const useSqlEndpoints = () =>
   useQuery({ queryKey: ['sql', 'endpoints'], queryFn: () => apiGet<SqlEndpoint[]>('/sql/endpoints') })
 

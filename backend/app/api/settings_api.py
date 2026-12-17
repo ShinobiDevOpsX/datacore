@@ -1,5 +1,7 @@
-"""Settings page (Phase 16a, D-115): view-only integration status and tests, effective
-policies and the audit log size. Needs `settings.read` organization-wide.
+"""Settings page (Phase 16a, D-115): integration status and tests, effective policies and
+the audit log size. Needs `settings.read` organization-wide. Policies are editable with
+`settings.manage` (16c, D-121; rules in modules.settings.service), the two-factor switch
+only through an approved organization-wide request.
 
 Integration addresses and credentials stay in configuration (never editable here). Secret
 values are never returned: only whether each is set. The workers' side (secret provider,
@@ -7,24 +9,27 @@ allowed networks, Prometheus, Grafana) is read from a worker, because those sett
 there, and its tests run there."""
 
 import logging
+from datetime import datetime
 from typing import Any, Literal
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, HTTPException, status
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import func, select, text
 
 from app.api.auth import LimiterDep
 from app.api.engines import ask_worker
-from app.auth.deps import DbDep, PrincipalDep, SettingsDep
+from app.auth.deps import ConfigDep, DbDep, PrincipalDep, SettingsDep
 from app.core.config import Settings
 from app.core.logging import request_id_var
 from app.core.mail import mail_configured, send_mail
 from app.core.ratelimit import RateLimitUnavailable
 from app.modules.access import service as access
-from app.modules.access.authz import Actor
+from app.modules.access.authz import Actor, evaluate
+from app.modules.approvals.models import ApprovalRequest
 from app.modules.audit.models import AuditEvent
 from app.modules.audit.service import AuditInput, arecord_event
+from app.modules.settings import service as policy_settings
 
 router = APIRouter(prefix="/settings", tags=["settings"])
 log = logging.getLogger("datacore.settings")
@@ -42,8 +47,26 @@ class Policy(BaseModel):
     label: str
     value: str
     group: str
-    source: Literal["config"] = "config"
+    # "ui": set on this page, overriding the config value.
+    source: Literal["config", "ui"] = "config"
     env_var: str
+    # Editable at once with settings.manage; the raw value and bounds drive the form.
+    editable: bool = False
+    raw: int | bool | None = None
+    minimum: int | None = None
+    maximum: int | None = None
+    unit: str | None = None
+    # Changes only through an approved request (the two-factor switch).
+    needs_approval: bool = False
+    updated_at: datetime | None = None
+
+
+class MfaRequest(BaseModel):
+    id: UUID
+    required: bool
+    state: str
+    approvals: int
+    needed: int
 
 
 class AuditSize(BaseModel):
@@ -61,6 +84,9 @@ class SettingsOut(BaseModel):
     worker_error: str | None
     policies: list[Policy]
     audit: AuditSize
+    can_manage: bool
+    # The caller's own open requests to change the two-factor switch.
+    mfa_requests: list[MfaRequest]
 
 
 class TestOut(BaseModel):
@@ -162,10 +188,25 @@ def policies(s: Settings) -> list[Policy]:
             f"{s.max_request_bytes // 1024} KB",
         ),
     ]
-    return [
-        Policy(group=g, key=k, label=label, value=v, env_var=f"DATACORE_{k.upper()}")
-        for g, k, label, v in rows
-    ]
+    out = []
+    for g, k, label, v in rows:
+        bound = policy_settings.EDITABLE.get(k)
+        out.append(
+            Policy(
+                group=g,
+                key=k,
+                label=label,
+                value=v,
+                env_var=f"DATACORE_{k.upper()}",
+                editable=bound is not None,
+                raw=getattr(s, k) if k in policy_settings.KEYS else None,
+                minimum=bound.minimum if bound else None,
+                maximum=bound.maximum if bound else None,
+                unit=bound.unit if bound else None,
+                needs_approval=k == policy_settings.MFA_KEY,
+            )
+        )
+    return out
 
 
 def describe_api(s: Settings) -> dict[str, Any]:
@@ -235,9 +276,112 @@ async def get_settings_page(
         api=describe_api(settings),
         worker=worker,
         worker_error=worker_error,
-        policies=policies(settings),
+        policies=await _policies(db, settings),
         audit=await audit_size(db),
+        can_manage=await _can_manage(db, actor),
+        mfa_requests=await _mfa_requests(db, actor),
     )
+
+
+async def _policies(db: Any, settings: Settings) -> list[Policy]:
+    changed = await policy_settings.overridden(db)
+    rows = policies(settings)
+    for p in rows:
+        if p.key in changed:
+            p.source, p.updated_at = "ui", changed[p.key]["updated_at"]
+    return rows
+
+
+async def _can_manage(db: Any, actor: Actor) -> bool:
+    grants = await access.load_grants(db, actor.id) if actor.id else []
+    return evaluate(actor, policy_settings.MANAGE, access.ORG_SCOPE, grants).allowed
+
+
+async def _mfa_requests(db: Any, actor: Actor) -> list[MfaRequest]:
+    from app.modules.approvals.service import _approvals, expire_stale
+
+    await expire_stale(db)
+    await db.commit()
+    reqs = (
+        await db.scalars(
+            select(ApprovalRequest)
+            .where(
+                ApprovalRequest.kind == policy_settings.MFA_KIND,
+                ApprovalRequest.requested_by == actor.id,
+                ApprovalRequest.state.in_(("pending", "approved")),
+            )
+            .order_by(ApprovalRequest.requested_at.desc())
+        )
+    ).all()
+    return [
+        MfaRequest(
+            id=r.id,
+            required=bool(r.plan.get("value")),
+            state=r.state,
+            approvals=await _approvals(db, r.id),
+            needed=r.required,
+        )
+        for r in reqs
+    ]
+
+
+class PolicyIn(BaseModel):
+    # None resets to the config value.
+    value: int | None
+
+
+class MfaRequestIn(BaseModel):
+    required: bool
+    reason: str = Field(min_length=5, max_length=1000)
+
+
+class MfaApplyIn(BaseModel):
+    request_id: UUID
+    required: bool
+
+
+def _refused(exc: policy_settings.PolicyError) -> HTTPException:
+    return HTTPException(status.HTTP_400_BAD_REQUEST, {"code": "refused", "message": exc.message})
+
+
+@router.put("/policies/{key}", response_model=Policy)
+async def set_policy(
+    key: str, body: PolicyIn, db: DbDep, principal: PrincipalDep, config: ConfigDep
+) -> Policy:
+    try:
+        await policy_settings.set_policy(db, principal.actor, config, key, body.value)
+    except policy_settings.PolicyError as exc:
+        raise _refused(exc) from None
+    fresh = await policy_settings.effective(db, config)
+    return next(p for p in await _policies(db, fresh) if p.key == key)
+
+
+@router.post("/two-factor/request", response_model=MfaRequest, status_code=201)
+async def request_two_factor_change(
+    body: MfaRequestIn, db: DbDep, principal: PrincipalDep, config: ConfigDep
+) -> MfaRequest:
+    try:
+        req = await policy_settings.request_mfa_change(
+            db, principal.actor, config, body.required, body.reason
+        )
+    except policy_settings.PolicyError as exc:
+        raise _refused(exc) from None
+    return MfaRequest(
+        id=req.id, required=body.required, state=req.state, approvals=0, needed=req.required
+    )
+
+
+@router.post("/two-factor/apply")
+async def apply_two_factor_change(
+    body: MfaApplyIn, db: DbDep, principal: PrincipalDep, config: ConfigDep
+) -> dict[str, bool]:
+    try:
+        before, after = await policy_settings.apply_mfa_change(
+            db, principal.actor, config, body.request_id, body.required
+        )
+    except policy_settings.PolicyError as exc:
+        raise _refused(exc) from None
+    return {"before": before, "after": after}
 
 
 @router.post("/test/{integration}", response_model=TestOut)

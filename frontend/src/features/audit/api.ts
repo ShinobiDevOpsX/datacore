@@ -62,7 +62,7 @@ export interface ApprovalRow {
   id: string
   kind: string
   kind_label: string
-  environment_id: string
+  environment_id: string | null // null: whole organization (16c)
   environment: string
   endpoint_id: string | null
   target: string

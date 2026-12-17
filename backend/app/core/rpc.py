@@ -42,7 +42,9 @@ dispatch: Callable[[str, dict[str, Any]], None] = _send
 async def call(
     settings: Settings, task: str, payload: dict[str, Any], wait_seconds: float
 ) -> dict[str, Any]:
-    client = aioredis.from_url(settings.redis_dsn())
+    # The socket must outlast the blocking wait, or a silent worker surfaces as a Redis
+    # read timeout (500) instead of RpcTimeout (504).
+    client = aioredis.from_url(settings.redis_dsn(), socket_timeout=wait_seconds + 5)
     try:
         await asyncio.to_thread(dispatch, task, payload)
         item = await client.blpop([_key(payload["job_id"])], timeout=wait_seconds)

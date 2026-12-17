@@ -11,17 +11,31 @@ from app.auth.service import Principal, is_fully_authenticated, resolve_session
 from app.auth.tokens import csrf_matches
 from app.core.config import Settings
 from app.core.db import get_session
+from app.modules.settings import service as policy_settings
 
 _UNSAFE = {"POST", "PUT", "PATCH", "DELETE"}
 
 
-def get_app_settings(request: Request) -> Settings:
-    settings: Settings = request.app.state.settings
-    return settings
+DbDep = Annotated[AsyncSession, Depends(get_session)]
+
+
+async def get_app_settings(request: Request, db: DbDep) -> Settings:
+    """Config with the policies set on the Settings page applied (16c, D-121). Read on
+    every request, so a change applies at once in every API process."""
+    base: Settings = request.app.state.settings
+    return await policy_settings.effective(db, base)
 
 
 SettingsDep = Annotated[Settings, Depends(get_app_settings)]
-DbDep = Annotated[AsyncSession, Depends(get_session)]
+
+
+def get_config(request: Request) -> Settings:
+    """The configuration alone, without Settings-page policies: their defaults."""
+    config: Settings = request.app.state.settings
+    return config
+
+
+ConfigDep = Annotated[Settings, Depends(get_config)]
 
 
 def client_ip(request: Request) -> str | None:

@@ -1,10 +1,10 @@
-import { useMutation, useQuery } from '@tanstack/react-query'
-import type { ReactNode } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { type ReactNode, useState } from 'react'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardDescription, CardTitle } from '@/components/ui/card'
-import { Button, ErrorText } from '@/components/ui/form'
+import { Button, ErrorText, Input } from '@/components/ui/form'
 import { errorText } from '@/features/employees/errors'
-import { apiGet, apiPost } from '@/services/api'
+import { apiGet, apiPost, apiRequest } from '@/services/api'
 
 type Integration = 'secrets' | 'smtp' | 'prometheus' | 'grafana'
 
@@ -13,8 +13,23 @@ interface Policy {
   label: string
   value: string
   group: string
-  source: 'config'
+  source: 'config' | 'ui'
   env_var: string
+  editable: boolean
+  raw: number | boolean | null
+  minimum: number | null
+  maximum: number | null
+  unit: string | null
+  needs_approval: boolean
+  updated_at: string | null
+}
+
+interface MfaRequest {
+  id: string
+  required: boolean
+  state: 'pending' | 'approved'
+  approvals: number
+  needed: number
 }
 
 interface SettingsInfo {
@@ -48,6 +63,8 @@ interface SettingsInfo {
   worker_error: string | null
   policies: Policy[]
   audit: { events: number; bytes: number; oldest: string | null }
+  can_manage: boolean
+  mfa_requests: MfaRequest[]
 }
 
 interface TestResult {
@@ -154,8 +171,9 @@ export function SettingsPage() {
       <div>
         <h1 className="text-xl font-semibold">Settings</h1>
         <p className="text-sm text-muted-foreground">
-          How this DataCore is connected and which policies apply. Read-only here: these come from the server's
-          configuration. Secret values are never shown, only whether they are set.
+          How this DataCore is connected and which policies apply. Integration addresses and credentials come from the
+          server's configuration and can't be changed here; secret values are never shown, only whether they are set.
+          {s.can_manage && ' Policies marked Change apply at once to everyone; the two-factor requirement needs another admin\'s approval.'}
         </p>
         <p className="mt-1 text-xs text-muted-foreground">
           Environment <span className="font-mono">{s.environment}</span> · Address{' '}
@@ -273,15 +291,22 @@ export function SettingsPage() {
                 <th className="px-4 py-2 font-medium">Policy</th>
                 <th className="px-4 py-2 font-medium">Value</th>
                 <th className="px-4 py-2 font-medium">Set by</th>
+                <th className="px-4 py-2" />
               </tr>
             </thead>
             <tbody>
               {groups.map((g) => (
-                <PolicyGroup key={g} group={g} rows={s.policies.filter((p) => p.group === g)} />
+                <PolicyGroup
+                  key={g}
+                  group={g}
+                  rows={s.policies.filter((p) => p.group === g)}
+                  canManage={s.can_manage}
+                />
               ))}
             </tbody>
           </table>
         </Card>
+        {s.mfa_requests.length > 0 && <MfaRequests requests={s.mfa_requests} />}
       </section>
 
       <section className="space-y-3">
@@ -299,23 +324,182 @@ export function SettingsPage() {
   )
 }
 
-function PolicyGroup({ group, rows }: { group: string; rows: Policy[] }) {
+function useRefresh() {
+  const qc = useQueryClient()
+  return () => void qc.invalidateQueries({ queryKey: ['settings'] })
+}
+
+function PolicyGroup({ group, rows, canManage }: { group: string; rows: Policy[]; canManage: boolean }) {
   return (
     <>
       <tr className="bg-muted/40">
-        <td colSpan={3} className="px-4 py-1.5 text-xs font-semibold">
+        <td colSpan={4} className="px-4 py-1.5 text-xs font-semibold">
           {group}
         </td>
       </tr>
       {rows.map((p) => (
-        <tr key={p.key} className="border-b border-border last:border-0">
-          <td className="px-4 py-2">{p.label}</td>
-          <td className="px-4 py-2 font-mono text-xs">{p.value}</td>
-          <td className="px-4 py-2 text-xs text-muted-foreground">
-            Config file <span className="font-mono">{p.env_var}</span>
-          </td>
-        </tr>
+        <PolicyRow key={p.key} p={p} canManage={canManage} />
       ))}
     </>
+  )
+}
+
+function PolicyRow({ p, canManage }: { p: Policy; canManage: boolean }) {
+  const [editing, setEditing] = useState(false)
+  const [value, setValue] = useState(String(p.raw ?? ''))
+  const [reason, setReason] = useState('')
+  const refresh = useRefresh()
+  const save = useMutation({
+    mutationFn: (v: number | null) => apiRequest<Policy>('PUT', `/settings/policies/${p.key}`, { value: v }),
+    onSuccess: () => {
+      setEditing(false)
+      refresh()
+    },
+  })
+  const ask = useMutation({
+    mutationFn: () => apiPost<MfaRequest>('/settings/two-factor/request', { required: !p.raw, reason }),
+    onSuccess: () => {
+      setEditing(false)
+      setReason('')
+      refresh()
+    },
+  })
+  const error = save.error ?? ask.error
+
+  return (
+    <tr className="border-b border-border align-top last:border-0">
+      <td className="px-4 py-2">{p.label}</td>
+      <td className="px-4 py-2">
+        {editing && p.editable ? (
+          <form
+            className="flex flex-wrap items-center gap-2"
+            onSubmit={(e) => {
+              e.preventDefault()
+              save.mutate(Number(value))
+            }}
+          >
+            <Input
+              aria-label={p.label}
+              type="number"
+              className="w-28"
+              min={p.minimum ?? undefined}
+              max={p.maximum ?? undefined}
+              value={value}
+              onChange={(e) => setValue(e.target.value)}
+            />
+            <span className="text-xs text-muted-foreground">
+              {p.unit} ({p.minimum}–{p.maximum})
+            </span>
+            <Button type="submit" disabled={save.isPending || value === ''}>
+              Save
+            </Button>
+            <Button type="button" variant="secondary" onClick={() => setEditing(false)}>
+              Cancel
+            </Button>
+          </form>
+        ) : editing && p.needs_approval ? (
+          <form
+            className="space-y-2"
+            onSubmit={(e) => {
+              e.preventDefault()
+              ask.mutate()
+            }}
+          >
+            <p className="text-xs">
+              Ask another admin to approve {p.raw ? 'no longer requiring' : 'requiring'} two-factor sign-in for
+              everyone.
+            </p>
+            <Input
+              aria-label="Reason"
+              placeholder="Why (5 to 1000 characters)"
+              maxLength={1000}
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+            />
+            <div className="flex gap-2">
+              <Button type="submit" disabled={ask.isPending || reason.trim().length < 5}>
+                Request approval
+              </Button>
+              <Button type="button" variant="secondary" onClick={() => setEditing(false)}>
+                Cancel
+              </Button>
+            </div>
+          </form>
+        ) : (
+          <span className="font-mono text-xs">{p.value}</span>
+        )}
+        {error ? <ErrorText>{errorText(error)}</ErrorText> : null}
+      </td>
+      <td className="px-4 py-2 text-xs text-muted-foreground">
+        {p.source === 'ui' ? (
+          <>
+            Changed here{p.updated_at ? ` on ${new Date(p.updated_at).toLocaleString()}` : ''}. Default from{' '}
+            <span className="font-mono">{p.env_var}</span>
+          </>
+        ) : (
+          <>
+            Config file <span className="font-mono">{p.env_var}</span>
+          </>
+        )}
+      </td>
+      <td className="whitespace-nowrap px-4 py-2 text-right">
+        {canManage && !editing && (p.editable || p.needs_approval) && (
+          <div className="flex justify-end gap-2">
+            <Button
+              variant="secondary"
+              onClick={() => {
+                setValue(String(p.raw ?? ''))
+                save.reset()
+                ask.reset()
+                setEditing(true)
+              }}
+            >
+              {p.needs_approval ? 'Request change' : 'Change'}
+            </Button>
+            {p.editable && p.source === 'ui' && (
+              <Button variant="secondary" disabled={save.isPending} onClick={() => save.mutate(null)}>
+                Reset
+              </Button>
+            )}
+          </div>
+        )}
+      </td>
+    </tr>
+  )
+}
+
+function MfaRequests({ requests }: { requests: MfaRequest[] }) {
+  const refresh = useRefresh()
+  const apply = useMutation({
+    mutationFn: (r: MfaRequest) => apiPost('/settings/two-factor/apply', { request_id: r.id, required: r.required }),
+    onSuccess: refresh,
+  })
+  return (
+    <Card className="space-y-2">
+      <CardTitle>Your two-factor change requests</CardTitle>
+      {requests.map((r) => (
+        <div key={r.id} className="flex flex-wrap items-center justify-between gap-2 text-sm">
+          <span>
+            {r.required ? 'Require' : 'Stop requiring'} two-factor for everyone ·{' '}
+            {r.state === 'approved' ? (
+              <Badge variant="ok">Approved</Badge>
+            ) : (
+              <span className="text-muted-foreground">
+                waiting for approval ({r.approvals} of {r.needed}) in{' '}
+                <a className="underline" href={`/audit?request=${r.id}`}>
+                  Audit &amp; Approvals
+                </a>
+              </span>
+            )}
+          </span>
+          {r.state === 'approved' && (
+            <Button disabled={apply.isPending} onClick={() => apply.mutate(r)}>
+              Apply now
+            </Button>
+          )}
+        </div>
+      ))}
+      {apply.error ? <ErrorText>{errorText(apply.error)}</ErrorText> : null}
+    </Card>
   )
 }

@@ -245,6 +245,11 @@ PERMISSIONS: dict[str, PermissionDef] = {
             "See the Settings page: integration status and tests, effective policies and the"
             " audit log size (never secret values).",
         ),
+        PermissionDef(
+            "settings.manage",
+            "Change the policies on the Settings page (sessions, lockout, invitation and reset"
+            " links, SQL defaults). The two-factor switch also needs another admin's approval.",
+        ),
     ]
 }
 

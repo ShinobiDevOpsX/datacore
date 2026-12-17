@@ -338,10 +338,13 @@ class SqlPurgeTask(DataCoreTask):
 
         from app.core.config import get_settings
         from app.core.db import sync_sessions
+        from app.modules.settings.service import effective_sync
         from app.modules.sql.models import SqlQuery
 
-        cutoff = datetime.now(UTC) - timedelta(days=get_settings().sql_history_days)
         with sync_sessions()() as session:
+            # The Settings page may have changed how long history is kept (16c).
+            days = effective_sync(session, get_settings()).sql_history_days
+            cutoff = datetime.now(UTC) - timedelta(days=days)
             res: Any = session.execute(delete(SqlQuery).where(SqlQuery.started_at < cutoff))
             n = res.rowcount
             session.commit()

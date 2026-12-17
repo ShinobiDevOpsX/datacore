@@ -15,6 +15,7 @@ import {
   usePreviewWrite,
   useRequestWrite,
   useRunQuery,
+  useSqlDefaults,
   useSqlEndpoints,
   useSqlHistory,
 } from '@/features/sql/api'
@@ -174,8 +175,13 @@ export function SqlWorkspacePage() {
   const [endpointId, setEndpointId] = useState(handoff?.endpoint_id ?? '')
   const [sql, setSql] = useState(handoff?.sql ?? 'SELECT 1')
   const [database, setDatabase] = useState(handoff?.database ?? '')
-  const [limit, setLimit] = useState(1000)
-  const [timeout, setTimeoutSeconds] = useState('30')
+  const defaults = useSqlDefaults()
+  // Unset until the user picks: the Settings page's defaults apply.
+  const [pickedLimit, setLimit] = useState<number>()
+  const [pickedTimeout, setTimeoutSeconds] = useState<string>()
+  const limit = pickedLimit ?? defaults.data?.row_limit ?? 1000
+  const timeout = pickedTimeout ?? String(defaults.data?.timeout_seconds ?? 30)
+  const limits = useMemo(() => [...new Set([...LIMITS, limit])].sort((a, b) => a - b), [limit])
   const [running, setRunning] = useState<string>()
   const run = useRunQuery()
   const cancel = useCancelQuery()
@@ -278,7 +284,7 @@ export function SqlWorkspacePage() {
               </Field>
               <Field id="sql-limit" label="Row limit">
                 <select id="sql-limit" className={select} value={limit} onChange={(e) => setLimit(Number(e.target.value))}>
-                  {LIMITS.map((l) => (
+                  {limits.map((l) => (
                     <option key={l} value={l}>
                       {l.toLocaleString()}
                     </option>

@@ -29,7 +29,7 @@ from app.core.mail import send_mail
 from app.modules.access import service as access
 from app.modules.access.authz import Actor, Grant, evaluate
 from app.modules.access.service import ORG_SCOPE
-from app.modules.approvals.kinds import KINDS, default_mode
+from app.modules.approvals.kinds import KINDS, ORG_MODE, default_mode
 from app.modules.approvals.models import ApprovalDecision, ApprovalPolicy, ApprovalRequest
 from app.modules.audit.service import AuditInput, arecord_event, record_event
 from app.modules.employees.models import Employee
@@ -56,10 +56,10 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
-def plan_sha256(kind: str, environment_id: UUID, endpoint_id: UUID | None, plan: Any) -> str:
+def plan_sha256(kind: str, environment_id: UUID | None, endpoint_id: UUID | None, plan: Any) -> str:
     body = {
         "kind": kind,
-        "environment_id": str(environment_id),
+        "environment_id": str(environment_id) if environment_id else None,
         "endpoint_id": str(endpoint_id) if endpoint_id else None,
         "plan": plan,
     }
@@ -80,11 +80,31 @@ def mode_for_sync(session: Session, env: Environment, kind: str) -> str:
     return row.mode if row else default_mode(kind, env.is_production)
 
 
+async def required_mode(db: AsyncSession, environment_id: UUID | None, kind: str) -> str | None:
+    """The mode a request needs now; None when its environment is gone."""
+    if KINDS[kind].org:
+        return ORG_MODE
+    env = await db.get(Environment, environment_id) if environment_id else None
+    return await mode_for(db, env, kind) if env else None
+
+
+def required_mode_sync(session: Session, environment_id: UUID | None, kind: str) -> str | None:
+    if KINDS[kind].org:
+        return ORG_MODE
+    env = session.get(Environment, environment_id) if environment_id else None
+    return mode_for_sync(session, env, kind) if env else None
+
+
+def _scope(environment_id: UUID | None) -> Any:
+    """Organization-wide requests are decided by approval.decide holders at org scope."""
+    return _env_scope(environment_id) if environment_id else ORG_SCOPE
+
+
 async def set_policy(
     db: AsyncSession, actor: Actor, env: Environment, kind: str, mode: str
 ) -> tuple[str, str]:
     """Returns (before, after). The caller checks approval.policy.manage."""
-    if kind not in KINDS:
+    if kind not in KINDS or KINDS[kind].org:
         raise ApprovalError("Unknown kind of operation.")
     if mode not in NEEDED:
         raise ApprovalError("Choose none, single or dual.")
@@ -116,7 +136,7 @@ async def set_policy(
 def can_decide(actor: Actor, req: ApprovalRequest, grants: list[Grant]) -> bool:
     return (
         actor.id != req.requested_by
-        and evaluate(actor, "approval.decide", _env_scope(req.environment_id), grants).allowed
+        and evaluate(actor, "approval.decide", _scope(req.environment_id), grants).allowed
     )
 
 
@@ -124,7 +144,7 @@ def can_see(actor: Actor, req: ApprovalRequest, grants: list[Grant]) -> bool:
     return (
         actor.id == req.requested_by
         or evaluate(actor, "audit.read", ORG_SCOPE, grants).allowed
-        or evaluate(actor, "approval.decide", _env_scope(req.environment_id), grants).allowed
+        or evaluate(actor, "approval.decide", _scope(req.environment_id), grants).allowed
     )
 
 
@@ -144,7 +164,7 @@ async def request_approval(
     actor: Actor,
     *,
     kind: str,
-    environment_id: UUID,
+    environment_id: UUID | None,
     endpoint_id: UUID | None,
     target: str,
     summary: str,
@@ -155,10 +175,15 @@ async def request_approval(
     calling module has already checked that the actor may run the operation."""
     if actor.id is None or kind not in KINDS:
         raise ApprovalError("This operation can't be requested.")
-    env = await db.get(Environment, environment_id)
-    if env is None or env.status != "active":
-        raise ApprovalError("The environment isn't active.")
-    mode = await mode_for(db, env, kind)
+    if KINDS[kind].org:
+        if environment_id is not None or endpoint_id is not None:
+            raise ApprovalError("This operation applies to the whole organization.")
+        mode = ORG_MODE
+    else:
+        env = await db.get(Environment, environment_id) if environment_id else None
+        if env is None or env.status != "active":
+            raise ApprovalError("The environment isn't active.")
+        mode = await mode_for(db, env, kind)
     if mode == "none":
         raise ApprovalError("This operation doesn't need approval here.")
     reason = reason.strip()
@@ -275,10 +300,11 @@ async def decide(
         req.state, req.closed_at = "rejected", _now()
         await _audit(db, actor, "approval.reject", req, comment=comment)
         return req
-    env = await db.get(Environment, req.environment_id)
-    assert env is not None
+    mode = await required_mode(db, req.environment_id, req.kind)
+    if mode is None:
+        raise ApprovalError("The environment no longer exists.")
     # A policy tightened while the request waited raises what it needs.
-    req.required = max(req.required, NEEDED[await mode_for(db, env, req.kind)])
+    req.required = max(req.required, NEEDED[mode])
     approvals = await _approvals(db, req.id)
     if approvals >= req.required:
         req.state, req.expires_at = "approved", _now() + APPROVED_TTL
@@ -320,7 +346,7 @@ def _usable_problem(
     *,
     actor_id: UUID | None,
     kind: str,
-    environment_id: UUID,
+    environment_id: UUID | None,
     endpoint_id: UUID | None,
     plan: dict[str, Any],
     now: datetime,
@@ -344,7 +370,7 @@ async def check_usable(
     request_id: UUID,
     *,
     kind: str,
-    environment_id: UUID,
+    environment_id: UUID | None,
     endpoint_id: UUID | None,
     plan: dict[str, Any],
 ) -> ApprovalRequest:
@@ -366,7 +392,7 @@ def consume(
     request_id: UUID,
     *,
     kind: str,
-    environment_id: UUID,
+    environment_id: UUID | None,
     endpoint_id: UUID | None,
     plan: dict[str, Any],
     job_id: UUID | None,
@@ -380,13 +406,13 @@ def consume(
     )  # fmt: skip
     if problem is None:
         assert req is not None
-        env = session.get(Environment, environment_id)
+        mode = required_mode_sync(session, environment_id, kind)
         approved = session.scalar(
             select(func.count()).where(
                 ApprovalDecision.request_id == req.id, ApprovalDecision.decision == "approve"
             )
         )
-        if env is None or int(approved or 0) < NEEDED[mode_for_sync(session, env, kind)]:
+        if mode is None or int(approved or 0) < NEEDED[mode]:
             problem = "The approval policy changed since this was approved. Request it again."
     if problem:
         record_event(
@@ -417,7 +443,7 @@ async def aconsume(
     request_id: UUID,
     *,
     kind: str,
-    environment_id: UUID,
+    environment_id: UUID | None,
     endpoint_id: UUID | None,
     plan: dict[str, Any],
     job_id: UUID | None = None,
@@ -432,8 +458,8 @@ async def aconsume(
     )  # fmt: skip
     if problem is None:
         assert req is not None
-        env = await db.get(Environment, environment_id)
-        if env is None or await _approvals(db, req.id) < NEEDED[await mode_for(db, env, kind)]:
+        mode = await required_mode(db, environment_id, kind)
+        if mode is None or await _approvals(db, req.id) < NEEDED[mode]:
             problem = "The approval policy changed since this was approved. Request it again."
     if problem:
         await arecord_event(
@@ -529,11 +555,16 @@ async def approver_emails(db: AsyncSession, req: ApprovalRequest) -> list[str]:
 async def notify_approvers(db: AsyncSession, settings: Settings, req: ApprovalRequest) -> int:
     """Call after the request is committed. Mails carry the summary and a link, no plan."""
     requester = await db.get(Employee, req.requested_by)
-    env = await db.get(Environment, req.environment_id)
+    env = await db.get(Environment, req.environment_id) if req.environment_id else None
+    place = (
+        env.name
+        if env
+        else ("the whole organization" if req.environment_id is None else "an environment")
+    )
     link = f"{settings.public_base_url.rstrip('/')}/audit?request={req.id}"
     body = (
         f"{requester.display_name if requester else 'Someone'} asks for approval in "
-        f"{env.name if env else 'an environment'}.\n\n"
+        f"{place}.\n\n"
         f"Operation: {KINDS[req.kind].label}\nTarget: {req.target}\nSummary: {req.summary}\n"
         f"Approvals needed: {req.required}\n\nReview it in DataCore: {link}\n"
     )

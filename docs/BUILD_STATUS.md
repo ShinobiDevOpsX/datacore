@@ -45,7 +45,7 @@ Phases come from [SPEC.md §11](SPEC.md#11-development-roadmap). Security rules 
 | 15a | First-admin setup page with a one-time server code | ✅ Accepted (D-114) |
 | 16a | Settings page (view only) and integration tests | ✅ Accepted (D-118) |
 | 16b | Custom roles | ✅ Accepted (D-120) |
-| 16c | Policies editable in the UI | ⏸ After 16b |
+| 16c | Policies editable in the UI | ✅ Accepted (D-122) |
 
 ## Phase 0 completion checklist
 - [x] Repository inspected (it was empty apart from the project brief)
@@ -664,6 +664,22 @@ Phases come from [SPEC.md §11](SPEC.md#11-development-roadmap). Security rules 
 | `prod-smoke.sh` (step 4) | 25/25: Traefik healthy and serving HTTPS on the bind address only; HTTP → HTTPS redirect; HSTS and CSP; TLS 1.1 and older refused; only Traefik publishes ports, no Docker socket mounted; the API records the client address Traefik saw, never a forged X-Forwarded-For; all 14a checks still pass |
 | `check-endpoints` (integration) | healthy endpoint → network ok, healthy, audited as `endpoint.test` by system; closed port → unreachable, skipped; off-allowlist host → not allowed; CLI exits 1 while anything is unhealthy and prints no password |
 | Not testable locally | Let's Encrypt issuance via Cloudflare (needs the real domain and token); TLS to real engines (none use TLS yet, KI-011/KI-032) |
+
+## Phase 16c checklist
+- [x] `policy_setting` overrides and `settings.manage` (Admin), migration 0029; applied on every request and in the SQL history purge
+- [x] `PUT /api/settings/policies/{key}` within fixed bounds, reset to config, audited before/after
+- [x] Organization-wide approval requests (`environment_id` optional), kind `org_two_factor`; `POST /api/settings/two-factor/request` and `/apply`
+- [x] SQL workspace starts from the policy defaults (`GET /api/sql/defaults`)
+- [x] Settings page: Change/Reset per policy, Request change for two-factor, Apply now once approved
+- [x] Fixed: silent worker gave a 500 on the Settings page (RPC socket timeout)
+
+## Phase 16c test results (2026-12-17)
+| Check | Result |
+|---|---|
+| Targeted backend run (lint, mypy, alembic check, downgrade to 0028 and back, `test_policy_settings.py`, settings, approvals, roles, access, audit, unit) | ✅ 128 passed, 2 skipped (need target databases) |
+| Frontend type-check, build, lint | ✅ |
+| Full suite (`ci.sh test`, allowlist forced empty, KI-129) | 268 backend tests passed; frontend OK; dev E2E and production smoke passed. gitleaks: 3 values, all in the git-ignored `deployment/secrets/dev-secrets.json` (KI-129). Trivy flagged DS-0002 only in other sessions' worktrees under `.claude/worktrees/` (KI-133); with those skipped, Trivy (filesystem and images) and SBOMs passed |
+| Browser, fresh demo stack (port 18080), two admins | Change and Reset of the lockout threshold ("Changed here" shown); two-factor Request change created an organization-wide request, listed to the second admin as "Whole organization" and approved; Apply now set two-factor to No; six audit events (two policy changes; request, approve, use; the two-factor change) |
 
 ## Phase 16b checklist
 - [x] `role.manage` permission (Admin) and `role.archived_at`, migration 0028

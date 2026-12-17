@@ -56,8 +56,9 @@ class ApprovalRequest(Base):
 
     id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
     kind: Mapped[str] = mapped_column(String(64), nullable=False)
-    environment_id: Mapped[UUID] = mapped_column(
-        PGUUID(as_uuid=True), ForeignKey("environment.id"), nullable=False
+    # None for organization-wide requests (the two-factor switch, 16c).
+    environment_id: Mapped[UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("environment.id"), nullable=True
     )
     endpoint_id: Mapped[UUID | None] = mapped_column(
         PGUUID(as_uuid=True), ForeignKey("endpoint.id", ondelete="SET NULL")

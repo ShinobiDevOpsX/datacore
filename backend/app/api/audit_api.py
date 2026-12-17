@@ -23,7 +23,7 @@ from app.modules.access import service as access
 from app.modules.access.authz import Actor, evaluate
 from app.modules.access.service import ORG_SCOPE
 from app.modules.approvals import service as approvals
-from app.modules.approvals.kinds import KINDS, default_mode
+from app.modules.approvals.kinds import ENV_KINDS, KINDS, default_mode
 from app.modules.approvals.models import ApprovalDecision, ApprovalPolicy, ApprovalRequest
 from app.modules.audit.models import AuditEvent
 from app.modules.audit.service import AuditInput, arecord_event, verify_chain
@@ -301,7 +301,8 @@ class ApprovalRow(BaseModel):
     id: UUID
     kind: str
     kind_label: str
-    environment_id: UUID
+    # None for organization-wide requests (16c).
+    environment_id: UUID | None
     environment: str
     endpoint_id: UUID | None
     target: str
@@ -343,7 +344,7 @@ class DecideIn(BaseModel):
 @router.get("/approvals/kinds", response_model=list[KindOut])
 async def approval_kinds(principal: PrincipalDep) -> list[KindOut]:
     return [KindOut(key=k.key, label=k.label, production_default=k.production_default)
-            for k in KINDS.values()]  # fmt: skip
+            for k in ENV_KINDS.values()]  # fmt: skip
 
 
 async def _approval_rows(db: Any, actor: Actor, reqs: list[ApprovalRequest]) -> list[ApprovalRow]:
@@ -376,7 +377,9 @@ async def _approval_rows(db: Any, actor: Actor, reqs: list[ApprovalRequest]) -> 
             kind=r.kind,
             kind_label=KINDS[r.kind].label if r.kind in KINDS else r.kind,
             environment_id=r.environment_id,
-            environment=env_names.get(r.environment_id, "?"),
+            environment=env_names.get(r.environment_id, "?")
+            if r.environment_id
+            else "Whole organization",
             endpoint_id=r.endpoint_id,
             target=r.target,
             summary=r.summary,
@@ -523,7 +526,7 @@ async def policies(principal: PrincipalDep, db: DbDep) -> Policies:
     for view in await envs.list_environments(db, actor):
         env = view.environment
         own = {r.kind: r.mode for r in rows if r.environment_id == env.id}
-        modes = {k: own.get(k) or default_mode(k, env.is_production) for k in KINDS}
+        modes = {k: own.get(k) or default_mode(k, env.is_production) for k in ENV_KINDS}
         out.append(
             PolicyEnv(
                 environment_id=env.id,

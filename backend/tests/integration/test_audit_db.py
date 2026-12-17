@@ -38,7 +38,7 @@ def session() -> Iterator[Session]:
 
 def test_tables_exist_after_migration(session: Session) -> None:
     rev = session.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
-    assert rev == "0028"
+    assert rev == "0029"
     assert session.execute(text("SELECT to_regclass('setup_code')")).scalar_one() is not None
 
 

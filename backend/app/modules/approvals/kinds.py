@@ -10,6 +10,9 @@ class Kind:
     key: str
     label: str
     production_default: str  # single | dual
+    # Organization-wide (no environment): always needs one other admin's approval, with
+    # approvers holding approval.decide organization-wide (16c, D-121). Not configurable.
+    org: bool = False
 
 
 KINDS: dict[str, Kind] = {
@@ -32,8 +35,14 @@ KINDS: dict[str, Kind] = {
         Kind("retention_reduction", "Retention reductions", "dual"),
         Kind("kafka_topic_delete", "Kafka topic deletion", "dual"),
         Kind("redis_bulk_delete", "Redis bulk deletion", "dual"),
+        Kind("org_two_factor", "Two-factor requirement for everyone", "single", org=True),
     ]
 }
+
+
+# Kinds whose approval mode is set per environment.
+ENV_KINDS: dict[str, Kind] = {k: v for k, v in KINDS.items() if not v.org}
+ORG_MODE = "single"
 
 
 def default_mode(kind: str, is_production: bool) -> str:
