@@ -27,7 +27,8 @@ permissions again in the background workers before it runs.
 You need Docker with Compose. Nothing else is installed on your machine: builds and tests run
 in containers. Run the commands from the repository root.
 
-1. Create the local secrets file (random values in `deployment/.env`, which git ignores):
+1. Create the local secrets file (random values in `deployment/.env`, which git ignores;
+   every setting is explained in [deployment/env.example](deployment/env.example)):
 
    ```bash
    deployment/scripts/dev-init-env.sh
