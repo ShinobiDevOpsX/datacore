@@ -24,7 +24,8 @@ from __future__ import annotations
 import hashlib
 import json
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Annotated, Any, Literal
 
@@ -66,6 +67,8 @@ PRESETS: dict[str, dict[str, frozenset[str]]] = {
     "none": {k: frozenset() for k in KINDS},
 }
 MAX_DATABASES = 100
+# Databases read at the same time: each needs its own connection, so keep it small.
+PARALLEL_READS = 4
 OWNED_SHOWN = 20
 CREATE_ROLE_TEXT = (
     "CREATE ROLE {} WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS"
@@ -250,6 +253,21 @@ class DbFacts:
 
     def creators_for(self, user: str) -> dict[str, bool]:
         return {c: s for c, s in self.creators.items() if c != user}
+
+
+def _read_each[R](
+    t: Target, databases: list[str], fn: Callable[[psycopg.Connection[Any]], R]
+) -> dict[str, R]:
+    """Run a read-only ``fn`` in every database, a few at a time; results keep input order."""
+
+    def one(db: str) -> R:
+        with connect(t, db) as conn:
+            return fn(conn)
+
+    if len(databases) <= 1:
+        return {db: one(db) for db in databases}
+    with ThreadPoolExecutor(max_workers=min(PARALLEL_READS, len(databases))) as pool:
+        return dict(zip(databases, pool.map(one, databases), strict=True))
 
 
 def read_facts(conn: psycopg.Connection[Any]) -> DbFacts:
@@ -481,14 +499,42 @@ def _protected_reason(r: dict[str, Any], protected: set[str]) -> str | None:
         return "built-in role"
     if r["rolsuper"]:
         return "superuser"
-    if r["rolcreaterole"] or r["rolcreatedb"] or r["rolreplication"] or r["rolbypassrls"]:
+    if r["rolcreaterole"] or r["rolreplication"] or r["rolbypassrls"]:
         return "administrative role"
+    if r["rolcreatedb"]:
+        return CREATEDB_ONLY
     return None
+
+
+# A role whose only extra right is CREATEDB: DataCore may delete it (with a warning) but
+# never edits its access, since that would hand privileges to a role that can create
+# databases.
+CREATEDB_ONLY = "can create databases: delete only"
+CREATEDB_WARNING = (
+    "Warning: {name} can create databases. Anything it owns, databases included, must be"
+    " handed to another role first; deleting it removes that right with the user."
+)
 
 
 def _check_editable(guard: _Guard, name: str) -> dict[str, Any]:
     if name == "postgres":
         raise ProbeError("DataCore doesn't change the postgres role.")
+    return guard.changeable(name)
+
+
+def _check_deletable(guard: _Guard, name: str) -> dict[str, Any]:
+    """Like `_check_editable`, but also allows a role whose only extra right is CREATEDB."""
+    if name == "postgres":
+        raise ProbeError("DataCore doesn't change the postgres role.")
+    if name in guard.protected:
+        raise ProbeError("DataCore doesn't change the logins it connects with.")
+    r = guard.role(name)
+    if r["rolcreatedb"] and not (
+        r["rolsuper"] or r["rolcreaterole"] or r["rolreplication"] or r["rolbypassrls"]
+    ):
+        if name.startswith("pg_"):
+            raise ProbeError(f"{name!r} is a privileged role; change it outside DataCore.")
+        return r
     return guard.changeable(name)
 
 
@@ -537,13 +583,16 @@ def plan_access(t: Target, p: AccessSpec, protected: set[str], *, new: bool) -> 
     if p.database is None:
         plan.notes.append(ALL_DATABASES_NOTE)
     wanted = p.wanted()
-    for db in databases:
-        with connect(t, db) as conn:
-            facts = read_facts(conn)
-            plan.before[db] = summarize(facts, p.name)
-            stmts, notes = access_steps(facts, p.name, wanted)
-            plan.steps.extend(Step(db, s.as_string(conn), s) for s in stmts)
-            plan.notes.extend(notes)
+
+    def read(conn: psycopg.Connection[Any]) -> tuple[dict[str, Any], list[Any], list[str]]:
+        facts = read_facts(conn)
+        stmts, notes = access_steps(facts, p.name, wanted)
+        return summarize(facts, p.name), [(s.as_string(conn), s) for s in stmts], notes
+
+    for db, (before, texts, notes) in _read_each(t, databases, read).items():
+        plan.before[db] = before
+        plan.steps.extend(Step(db, text, s) for text, s in texts)
+        plan.notes.extend(notes)
     if plan.skipped:
         plan.notes.append(
             "Not covered (DataCore's management login can't connect): " + ", ".join(plan.skipped)
@@ -654,7 +703,9 @@ def plan_drop(t: Target, p: DropPreview, protected: set[str]) -> Plan:
     u = sql.Identifier(p.name)
     with connect(t, None) as conn:
         guard = _Guard(conn, protected)
-        _check_editable(guard, p.name)
+        role = _check_deletable(guard, p.name)
+        if role["rolcreatedb"]:
+            plan.notes.append(CREATEDB_WARNING.format(name=p.name))
         oid = conn.execute("SELECT oid FROM pg_roles WHERE rolname = %s", (p.name,)).fetchone()
         assert oid is not None
         main = conn.execute("SELECT current_database() AS db, current_user AS me").fetchone()
@@ -755,7 +806,7 @@ def apply_drop(t: Target, p: DropUser, protected: set[str]) -> dict[str, Any]:
     with connect(t, None, read_only=False) as conn:
         guard = _Guard(conn, protected)
         try:
-            _check_editable(guard, p.name)  # once more, right before the drop
+            _check_deletable(guard, p.name)  # once more, right before the drop
             final = plan.steps[-1]
             assert final.database is None and final.stmt is not None
             conn.execute(final.stmt)
@@ -787,10 +838,7 @@ def overview(t: Target, protected: set[str]) -> dict[str, Any]:
         roles = [dict(r) for r in conn.execute(Q_ROLES).fetchall()]
         dbs = [d for d in _databases(conn) if not d["template"]]
     reachable = [d["name"] for d in dbs if d["reachable"]][:MAX_DATABASES]
-    facts: dict[str, DbFacts] = {}
-    for db in reachable:
-        with connect(t, db) as conn:
-            facts[db] = read_facts(conn)
+    facts = _read_each(t, reachable, read_facts)
     users = []
     for r in roles:
         reason = _protected_reason(r, {x for x in protected if x})
@@ -800,7 +848,8 @@ def overview(t: Target, protected: set[str]) -> dict[str, Any]:
                 "can_login": r["rolcanlogin"],
                 "connection_limit": r["rolconnlimit"],
                 "member_of": r["member_of"],
-                "protected": reason,
+                "protected": None if reason == CREATEDB_ONLY else reason,
+                "delete_only": reason == CREATEDB_ONLY,
                 "superuser": r["rolsuper"],
                 "access": {db: summarize(f, r["rolname"]) for db, f in facts.items()},
             }

@@ -377,3 +377,39 @@ def test_protected_roles_permissions_and_worker_recheck(
             assert c.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (HEIR,)).fetchone()
     finally:
         _clean(target)
+
+
+def test_createdb_only_role_is_delete_only(
+    engine: Any,  # noqa: F811
+    worker_settings: Any,
+    in_process_worker: None,  # noqa: F811
+) -> None:
+    """A role whose only extra right is CREATEDB can be deleted, with a warning, but not
+    edited; one with any other administrative right stays protected."""
+    target = "pg17"
+    _clean(target)
+    cdb, admin_like = "dc17_cdb", "dc17_cdb_cr"
+    with _conn(target) as c:
+        c.execute(f"CREATE ROLE {cdb} LOGIN CREATEDB")  # type: ignore[arg-type]
+        c.execute(f"CREATE ROLE {admin_like} LOGIN CREATEDB CREATEROLE")  # type: ignore[arg-type]
+    _, admin_email = make(engine, "admin")
+    try:
+        with Browser() as admin:
+            signed_in(admin, admin_email)
+            api = Api(admin, _ep(admin, target)["id"])
+            over = {u["name"]: u for u in api.call("users_overview", {})["users"]}
+            assert over[cdb]["protected"] is None and over[cdb]["delete_only"] is True
+            assert over[admin_like]["protected"] == "administrative role"
+            assert over[admin_like]["delete_only"] is False
+            spec = {"database": "postgres", "level": "read_only"}
+            assert "privileged role" in api.error("access_preview", {"name": cdb, **spec})
+            assert "privileged role" in api.error("drop_user_preview", {"name": admin_like})
+
+            plan = api.call("drop_user_preview", {"name": cdb})
+            assert any("can create databases" in n for n in plan["notes"])
+            api.drop(cdb)
+        with _conn(target) as c:
+            assert not c.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (cdb,)).fetchone()
+            assert c.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (admin_like,)).fetchone()
+    finally:
+        _clean(target)

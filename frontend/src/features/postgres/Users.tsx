@@ -27,6 +27,8 @@ interface PgUser {
   member_of: string[]
   protected: string | null
   superuser: boolean
+  /** Can create databases: DataCore may delete it but not edit its access. */
+  delete_only?: boolean
   access: Record<string, DbAccess>
 }
 interface Overview {
@@ -511,8 +513,13 @@ export function UsersTab({ ep }: { ep: PgEndpoint }) {
                         <span className="text-xs text-muted-foreground">Protected: {u.protected}</span>
                       ) : (
                         mayChange && (
-                          <span className="inline-flex gap-1">
-                            {canPrivs && (
+                          <span className="inline-flex items-center gap-1">
+                            {u.delete_only && (
+                              <Badge variant="fail" title="Deleting it also removes its right to create databases">
+                                Can create databases
+                              </Badge>
+                            )}
+                            {canPrivs && !u.delete_only && (
                               <Button
                                 variant="secondary"
                                 className="px-2 py-1 text-xs"

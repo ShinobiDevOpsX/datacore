@@ -683,6 +683,13 @@ Phases come from [SPEC.md §11](SPEC.md#11-development-roadmap). Security rules 
 | Browser, throwaway stack (project `dc17b-demo`, port 18180, disposable ClickHouse 26.5) | Users tab lists users with login state and access per database (`legacy_etl`: `analytics: Custom*` for a table grant, `sales: Custom`); DataCore's login and a user that is admin through a role are protected. Create `bi_reader`, read-only, All databases: 4-statement preview, password shown once, user logs in and reads, INSERT refused, a table created later is readable, ClickHouse stores only the hash. Edit to read-write on `sales`: form pre-filled, preview shows one GRANT, other databases unchanged. Delete `legacy_etl`: grants listed, DROP USER only, button disabled until the full name is typed, user gone. Audit has create/edit/delete with before and statements, previews not audited; password absent from audit, container logs and ClickHouse's query log |
 | Full suite (`ci.sh test`, own project `datacore-17b` and ports, `DATACORE_ENDPOINT_ALLOWED_NETWORKS='[]'`) | On main 73ccec6: 295 backend tests passed; ruff, mypy, alembic check clean; frontend OK; dev stack acceptance and engine E2E OK; production smoke passed; gitleaks no leaks; Trivy and SBOM "Scans passed"; "All checks passed" |
 
+## Phase 17 follow-up (2026-12-17, D-127)
+
+- CREATEDB-only PostgreSQL roles: delete allowed with a warning, edit still refused; new integration test `test_createdb_only_role_is_delete_only`.
+- Users tab and access preview read databases four at a time (`PARALLEL_READS`); about 3 s instead of 5.7 s on the 12 staging databases.
+- The create/edit/delete form scrolls into view when it opens (PostgreSQL and ClickHouse).
+- Checked in the dev stack against staging; backend suite rerun in containers.
+
 ## Phase 16c checklist
 - [x] `policy_setting` overrides and `settings.manage` (Admin), migration 0029; applied on every request and in the SQL history purge
 - [x] `PUT /api/settings/policies/{key}` within fixed bounds, reset to config, audited before/after
