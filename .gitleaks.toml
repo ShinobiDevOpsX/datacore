@@ -1,0 +1,14 @@
+title = "DataCore gitleaks config"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Generated or vendored paths and obvious unit-test placeholders"
+paths = [
+  '''frontend/node_modules/''',
+  '''frontend/dist/''',
+  '''backend/uv\.lock''',
+  '''frontend/pnpm-lock\.yaml''',
+  '''deployment/\.env''',
+]

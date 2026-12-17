@@ -1,0 +1,21 @@
+@import 'tailwindcss';
+
+/* shadcn/ui-style design tokens (neutral). */
+@theme {
+  --color-background: oklch(0.985 0 0);
+  --color-foreground: oklch(0.205 0 0);
+  --color-card: oklch(1 0 0);
+  --color-muted: oklch(0.97 0 0);
+  --color-muted-foreground: oklch(0.556 0 0);
+  --color-border: oklch(0.922 0 0);
+  --color-primary: oklch(0.205 0 0);
+  --color-primary-foreground: oklch(0.985 0 0);
+  --color-success: oklch(0.6 0.15 150);
+  --color-destructive: oklch(0.577 0.245 27.3);
+  --radius-lg: 0.625rem;
+}
+
+body {
+  @apply bg-background text-foreground antialiased;
+  font-family: ui-sans-serif, system-ui, sans-serif;
+}

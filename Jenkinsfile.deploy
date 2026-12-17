@@ -1,0 +1,142 @@
+// ============================================================
+// DATACORE: DEPLOY ONE VERSION ONTO THE DATACORE HOST (14d, D-108, D-112)
+//
+// A Pipeline job ("Pipeline script from SCM" on this repository, script
+// path Jenkinsfile.deploy), always started by hand. It never builds: it
+// takes a sha-<commit> version that the Jenkinsfile build pushed (tested,
+// smoke test included), and it always waits for one of APPROVERS.
+//
+// On the host it copies that commit's deployment files (compose files,
+// Traefik and nginx files, scripts) into DEPLOY_DIR/deployment, leaving
+// production.vars, release.vars, secrets/ and backups alone, and runs
+// scripts/deploy.sh: backup first, every image checked against the digest
+// read here, roll out, automatic rollback only when the schema did not
+// change (docs/RUNBOOKS.md §3). Setup: deployment/ci/README.md.
+// ============================================================
+
+// ---- Settings (change these in a fork) ----------------------
+// Jenkins user ids that may approve, separated by commas.
+def APPROVERS = 'admin'
+def REGISTRY = 'https://ghcr.io'
+// Username with password (a token with read:packages is enough here).
+def REGISTRY_CREDENTIALS = 'ghcr-push'
+def IMAGE_PREFIX = 'ghcr.io/shinobidevopsx/datacore-'
+// The DataCore host. Its address never goes in this file: a secret-text
+// credential holding user@host (the NetBird address). The host key is
+// pinned: a secret-text credential with the host's known_hosts line(s).
+def HOST_CREDENTIALS = 'datacore-deploy-host'
+def SSH_CREDENTIALS = 'datacore-deploy-ssh'
+def KNOWN_HOSTS_CREDENTIALS = 'datacore-deploy-known-hosts'
+def SSH_PORT = '22'
+def DEPLOY_DIR = '/srv/datacore'
+// Extra compose file on the host, e.g. compose.prod.monitoring.yaml, or ''.
+def COMPOSE_EXTRA = 'compose.prod.monitoring.yaml'
+// --------------------------------------------------------------
+
+def IMAGES = ['backend', 'frontend', 'backup']
+// The files copied to the host; everything else there is left alone.
+def DEPLOY_FILES = [
+    'compose.prod.yaml', 'compose.prod.monitoring.yaml', 'production.vars.example',
+    'traefik/dynamic.yaml', 'nginx/real-ip.conf', 'scripts/backup.sh', 'scripts/deploy.sh'
+]
+
+pipeline {
+    agent none
+
+    parameters {
+        string(name: 'IMAGE_TAG', defaultValue: '', description: 'sha-<40-hex commit>, as the build printed it.')
+        booleanParam(name: 'FIRST_INSTALL', defaultValue: false, description: 'Only for the very first install: no database to back up yet.')
+    }
+
+    options {
+        timestamps()
+        buildDiscarder(logRotator(numToKeepStr: '50'))
+        disableConcurrentBuilds()
+        timeout(time: 26, unit: 'HOURS')
+    }
+
+    stages {
+        stage('Find the images') {
+            agent any
+            steps {
+                script {
+                    if (!(params.IMAGE_TAG ==~ /^sha-[0-9a-f]{40}$/)) { error('IMAGE_TAG must be sha-<40-hex commit>') }
+                    env.COMMIT = params.IMAGE_TAG.substring(4)
+                    Map digests = [:]
+                    withDockerRegistry([credentialsId: REGISTRY_CREDENTIALS, url: REGISTRY]) {
+                        timeout(time: 5, unit: 'MINUTES') {
+                            for (String name : IMAGES) {
+                                String d = sh(returnStdout: true, script:
+                                    "docker buildx imagetools inspect '${IMAGE_PREFIX}${name}:${params.IMAGE_TAG}' --format '{{json .Manifest.Digest}}' | tr -d '\"'").trim()
+                                if (!(d ==~ /^sha256:[0-9a-f]{64}$/)) { error("No pushed image ${IMAGE_PREFIX}${name}:${params.IMAGE_TAG}") }
+                                digests[name] = d
+                            }
+                        }
+                    }
+                    env.DIGESTS = IMAGES.collect { digests[it] }.join(' ')
+                    IMAGES.each { echo "${IMAGE_PREFIX}${it}:${params.IMAGE_TAG} = ${digests[it]}" }
+                    // This job's own checkout is the branch head; take the files of the commit.
+                    checkout scm
+                    sh """
+                        git cat-file -e '${env.COMMIT}^{commit}' 2>/dev/null || git fetch -q origin '${env.COMMIT}'
+                        git archive --format=tar -o deployment.tar '${env.COMMIT}:deployment' ${DEPLOY_FILES.join(' ')}
+                    """
+                    stash name: 'deployment', includes: 'deployment.tar'
+                }
+            }
+            post { always { deleteDir() } }
+        }
+
+        // Waits up to 24 hours for one of APPROVERS; holds no agent.
+        stage('Approve') {
+            steps {
+                timeout(time: 24, unit: 'HOURS') {
+                    input(message: "Deploy DataCore ${params.IMAGE_TAG} to production" +
+                        (params.FIRST_INSTALL ? ' (first install, no backup)?' : '? A backup runs first.'),
+                        ok: 'Approve', submitter: APPROVERS)
+                }
+            }
+        }
+
+        stage('Deploy') {
+            agent any
+            steps {
+                script {
+                    unstash 'deployment'
+                    withCredentials([
+                        string(credentialsId: HOST_CREDENTIALS, variable: 'TARGET_HOST'),
+                        string(credentialsId: KNOWN_HOSTS_CREDENTIALS, variable: 'KNOWN_HOSTS')
+                    ]) {
+                        sshagent([SSH_CREDENTIALS]) {
+                            withEnv(["SSH_PORT=${SSH_PORT}", "DEPLOY_DIR=${DEPLOY_DIR}", "PREFIX=${IMAGE_PREFIX}",
+                                     "EXTRA=${COMPOSE_EXTRA}", "FIRST=${params.FIRST_INSTALL ? '1' : '0'}"]) {
+                                // Pulls, the backup and up --wait (600 s).
+                                timeout(time: 30, unit: 'MINUTES') {
+                                    sh '''
+                                        set +x
+                                        set -eu
+                                        kh="$(mktemp)"; trap 'rm -f "$kh"' EXIT
+                                        printf '%s\\n' "$KNOWN_HOSTS" > "$kh"
+                                        SSH="ssh -p $SSH_PORT -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$kh -o BatchMode=yes"
+                                        $SSH "$TARGET_HOST" "test -f '$DEPLOY_DIR/deployment/production.vars'"
+                                        $SSH "$TARGET_HOST" "tar -C '$DEPLOY_DIR/deployment' -xf -" < deployment.tar
+                                        set -- $DIGESTS
+                                        $SSH "$TARGET_HOST" "DATACORE_IMAGE_PREFIX='$PREFIX' DATACORE_COMPOSE_EXTRA='$EXTRA' \
+                                          DATACORE_DEPLOY_FIRST='$FIRST' '$DEPLOY_DIR/deployment/scripts/deploy.sh' \
+                                          '$IMAGE_TAG' '$1' '$2' '$3'"
+                                    '''
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            post { always { deleteDir() } }
+        }
+    }
+
+    post {
+        success { echo "DataCore ${params.IMAGE_TAG} deployed." }
+        unsuccessful { echo 'Deploy stopped. See docs/RUNBOOKS.md §3.' }
+    }
+}

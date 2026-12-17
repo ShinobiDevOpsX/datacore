@@ -1,0 +1,65 @@
+# DataCore production settings (Phase 14a). Copy to production.vars and fill in.
+# NO SECRETS IN THIS FILE: passwords, keys and URLs with logins live in Infisical (see
+# docs/DEPLOYMENT.md, "Secrets in Infisical"). Values here are names and addresses only.
+
+# Images built by CI (14d), e.g. registry.example.com/datacore/ + 2026.12.16-abc1234
+DATACORE_IMAGE_PREFIX=datacore-
+DATACORE_VERSION=
+
+# Infisical: address reachable from the DataCore containers, Universal Auth client ID,
+# and where DataCore's own secrets are stored.
+DATACORE_INFISICAL_URL=
+DATACORE_INFISICAL_CLIENT_ID=
+DATACORE_BOOTSTRAP_PROJECT=
+DATACORE_BOOTSTRAP_ENVIRONMENT=prod
+DATACORE_BOOTSTRAP_PATH=/datacore
+
+# Existing Docker networks on the DataCore host (docker network ls): the one the shared
+# PostgreSQL 17 is on, and the one Infisical is on.
+DATACORE_DB_NETWORK=
+DATACORE_INFISICAL_NETWORK=
+# Subnet for the web proxy -> API network; change only if it overlaps an existing network.
+DATACORE_EDGE_SUBNET=172.31.240.0/28
+# Only if 172.31.240.16/28 overlaps a network on the host: a free /28, and a copy of
+# nginx/real-ip.conf whose set_real_ip_from names the same subnet.
+# DATACORE_PROXY_SUBNET=
+# DATACORE_REAL_IP_CONF=
+
+# Public face (the DataCore domain, https only).
+DATACORE_PUBLIC_BASE_URL=https://
+DATACORE_WEBAUTHN_RP_ID=
+DATACORE_WEBAUTHN_ORIGINS=["https://"]
+# Traefik (14b): the DataCore host's NetBird address (never 0.0.0.0 or a public IP), the
+# DataCore hostname, and the Let's Encrypt contact. The Cloudflare token (DNS edit on that
+# one zone) is DATACORE_CLOUDFLARE_DNS_TOKEN in Infisical.
+DATACORE_BIND_ADDRESS=
+DATACORE_DOMAIN=
+DATACORE_ACME_EMAIL=
+# First tries: the Let's Encrypt staging CA avoids rate limits (browsers won't trust it):
+# DATACORE_ACME_CA_SERVER=https://acme-staging-v02.api.letsencrypt.org/directory
+DATACORE_HTTPS_PORT=443
+DATACORE_HTTP_PORT=80
+# Requests per second per client address at Traefik, and the burst allowed above it (14e).
+DATACORE_RATE_AVERAGE=30
+DATACORE_RATE_BURST=60
+
+# Mail relay (required in production; its password is DATACORE_SMTP_PASSWORD in Infisical).
+DATACORE_SMTP_HOST=
+DATACORE_SMTP_PORT=587
+DATACORE_SMTP_STARTTLS=true
+DATACORE_SMTP_USERNAME=
+DATACORE_MAIL_FROM=DataCore <no-reply@example.com>
+
+# NetBird CIDR(s) managed engines may resolve into; [] refuses every connection.
+DATACORE_ENDPOINT_ALLOWED_NETWORKS=[]
+
+# Monitoring (optional; see compose.prod.monitoring.yaml).
+DATACORE_METRICS_ENABLED=false
+DATACORE_PROMETHEUS_URL=
+DATACORE_GRAFANA_URL=
+
+# Backups (14c): age PUBLIC key (age1...; the private key stays offline), the host folder
+# for encrypted dumps (owner 10001, mode 0700) and how many days of local copies to keep.
+DATACORE_BACKUP_AGE_RECIPIENT=
+DATACORE_BACKUP_DIR=/srv/datacore/backups
+DATACORE_BACKUP_KEEP_DAYS=7

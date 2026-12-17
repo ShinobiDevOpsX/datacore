@@ -1,0 +1,19 @@
+# Optional add-on to compose.prod.yaml (Phase 14a): joins the shared monitoring network so
+#  - Prometheus can scrape the API's /metrics (bearer token DATACORE_METRICS_TOKEN, KI-098),
+#  - the interactive worker can query Prometheus for the Monitoring pages (D-093).
+#   docker compose --env-file production.vars -f compose.prod.yaml -f compose.prod.monitoring.yaml up -d
+# Set DATACORE_METRICS_ENABLED=true and store DATACORE_METRICS_TOKEN in Infisical. The
+# scrape job to add to the existing Prometheus is in docs/DEPLOYMENT.md (never edited here).
+services:
+  api:
+    networks: [internal, edge, egress, db, infisical, monitoring]
+  worker:
+    environment:
+      DATACORE_PROMETHEUS_USERNAME: ${DATACORE_PROMETHEUS_USERNAME:-}
+      DATACORE_PROMETHEUS_SECRET_REF: ${DATACORE_PROMETHEUS_SECRET_REF:-}
+    networks: [internal, egress, db, infisical, monitoring]
+
+networks:
+  monitoring:
+    name: ${DATACORE_MONITORING_NETWORK:-central_monitoring}
+    external: true

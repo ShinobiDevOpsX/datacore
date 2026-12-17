@@ -1,0 +1,394 @@
+# DataCore production stack (Phase 14a, D-102). See docs/DEPLOYMENT.md.
+#
+#   docker compose --env-file production.vars -f compose.prod.yaml up -d
+#
+# production.vars (copy production.vars.example) holds settings only, never a secret.
+# Secrets are read from Infisical when each container starts (app/core/bootstrap.py); the one
+# secret on the host is the machine identity's client secret, secrets/infisical_client_secret.
+# Not here on purpose: Mailpit, the dev secrets file, published API/database ports, a
+# metadata PostgreSQL container (production uses a database on the shared PostgreSQL 17,
+# D-010), the Docker socket. The only published ports are Traefik's, on the NetBird address
+# (DATACORE_BIND_ADDRESS): 443, and 80 which redirects to it (14b, D-104).
+name: datacore
+
+x-hardening: &hardening
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: ["ALL"]
+  read_only: true
+  tmpfs: ["/tmp:size=64m"]
+  restart: unless-stopped
+  init: true
+  logging:
+    driver: json-file
+    options: { max-size: "10m", max-file: "5" }
+
+x-bootstrap-env: &bootstrap-env
+  DATACORE_BOOTSTRAP_SECRETS: infisical
+  DATACORE_INFISICAL_URL: ${DATACORE_INFISICAL_URL:?set in production.vars}
+  DATACORE_INFISICAL_CLIENT_ID: ${DATACORE_INFISICAL_CLIENT_ID:?set in production.vars}
+  DATACORE_BOOTSTRAP_PROJECT: ${DATACORE_BOOTSTRAP_PROJECT:?set in production.vars}
+  DATACORE_BOOTSTRAP_ENVIRONMENT: ${DATACORE_BOOTSTRAP_ENVIRONMENT:?set in production.vars}
+  DATACORE_BOOTSTRAP_PATH: ${DATACORE_BOOTSTRAP_PATH:-/}
+
+x-backend-env: &backend-env
+  <<: *bootstrap-env
+  DATACORE_ENV: prod
+  DATACORE_LOG_LEVEL: ${DATACORE_LOG_LEVEL:-INFO}
+  DATACORE_PUBLIC_BASE_URL: ${DATACORE_PUBLIC_BASE_URL:?set in production.vars}
+  DATACORE_WEBAUTHN_RP_ID: ${DATACORE_WEBAUTHN_RP_ID:?set in production.vars}
+  DATACORE_WEBAUTHN_ORIGINS: ${DATACORE_WEBAUTHN_ORIGINS:?set in production.vars}
+  DATACORE_SMTP_HOST: ${DATACORE_SMTP_HOST:?set in production.vars}
+  DATACORE_SMTP_PORT: ${DATACORE_SMTP_PORT:-587}
+  DATACORE_SMTP_STARTTLS: ${DATACORE_SMTP_STARTTLS:-true}
+  DATACORE_SMTP_USERNAME: ${DATACORE_SMTP_USERNAME:-}
+  DATACORE_MAIL_FROM: ${DATACORE_MAIL_FROM:?set in production.vars}
+  DATACORE_PROMETHEUS_URL: ${DATACORE_PROMETHEUS_URL:-}
+  DATACORE_GRAFANA_URL: ${DATACORE_GRAFANA_URL:-}
+
+# What each service reads from Infisical (NAME, NAME=TARGET, ?NAME optional). Least privilege:
+# only the API gets the SMTP password and metrics token; only migrate gets the owner login.
+x-keys-core: &keys-core DATACORE_SECRET_KEY,DATACORE_DATA_KEY,DATACORE_DATABASE_URL,DATACORE_REDIS_URL
+
+x-worker-env: &worker-env
+  <<: *backend-env
+  DATACORE_BOOTSTRAP_KEYS: *keys-core
+  # Endpoint passwords are read at run time with the same machine identity (D-041, D-043).
+  DATACORE_SECRET_PROVIDER: infisical
+  DATACORE_ENDPOINT_ALLOWED_NETWORKS: ${DATACORE_ENDPOINT_ALLOWED_NETWORKS:?set in production.vars}
+
+x-backend: &backend
+  image: ${DATACORE_IMAGE_PREFIX:-datacore-}backend:${DATACORE_VERSION:?set in production.vars}
+  <<: *hardening
+  user: "10001:10001"
+  secrets: [infisical_client_secret]
+  entrypoint: ["python", "-m", "app.core.bootstrap", "--"]
+
+# Worker checks borrow the main process's environment (`--inherit`): it holds the secrets.
+x-worker-health: &worker-health
+  interval: 30s
+  timeout: 15s
+  retries: 5
+  start_period: 30s
+
+services:
+  file-secrets:
+    # Writes the secrets that Redis and Traefik read from files into memory-only volumes,
+    # then idles: a tmpfs volume is emptied once no container mounts it.
+    <<: *backend
+    environment:
+      <<: *bootstrap-env
+      DATACORE_BOOTSTRAP_KEYS: DATACORE_REDIS_URL,?DATACORE_CLOUDFLARE_DNS_TOKEN
+      DATACORE_BOOTSTRAP_REDIS_CONF: /run/redis/redis.conf
+      DATACORE_BOOTSTRAP_FILES: DATACORE_CLOUDFLARE_DNS_TOKEN=/run/traefik/cf_dns_token
+    command: ["sleep", "infinity"]
+    volumes: ["redis-run:/run/redis", "traefik-run:/run/traefik"]
+    networks: [infisical]
+    healthcheck:
+      test: ["CMD", "test", "-s", "/run/redis/redis.conf"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    deploy:
+      resources:
+        limits: { cpus: "0.25", memory: 96M, pids: 256 }
+
+  redis:
+    # Celery broker and login rate limits (D-010). Append-only file so queued jobs survive a
+    # restart; noeviction so a full broker refuses work instead of dropping jobs.
+    image: redis:8-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
+    <<: *hardening
+    user: "999:10001"
+    command:
+      - redis-server
+      - /run/redis/redis.conf
+      - --appendonly
+      - "yes"
+      - --appendfsync
+      - everysec
+      - --save
+      - ""
+      - --maxmemory
+      - 200mb
+      - --maxmemory-policy
+      - noeviction
+    volumes: ["redis-run:/run/redis:ro", "redisdata:/data"]
+    networks: [internal]
+    depends_on:
+      file-secrets: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$(sed -n 's/^requirepass //p' /run/redis/redis.conf)\" redis-cli ping | grep -q PONG"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+    deploy:
+      resources:
+        limits: { cpus: "0.5", memory: 256M, pids: 256 }
+
+  migrate:
+    # Migrates as the database owner, then creates or updates the limited app role from the
+    # app's own URL (KI-012). The API and workers never get the owner login.
+    <<: *backend
+    restart: "no"
+    command: ["sh", "-c", "alembic upgrade head && python -m app.core.db_role"]
+    environment:
+      <<: *backend-env
+      DATACORE_BOOTSTRAP_KEYS: DATACORE_OWNER_DATABASE_URL=DATACORE_DATABASE_URL,DATACORE_DATABASE_URL=DATACORE_APP_DATABASE_URL,DATACORE_SECRET_KEY,DATACORE_DATA_KEY,DATACORE_REDIS_URL
+    networks: [db, infisical]
+
+  api:
+    <<: *backend
+    command: ["uvicorn", "--factory", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-server-header", "--proxy-headers", "--timeout-graceful-shutdown", "20"]
+    environment:
+      <<: *backend-env
+      DATACORE_BOOTSTRAP_KEYS: DATACORE_SECRET_KEY,DATACORE_DATA_KEY,DATACORE_DATABASE_URL,DATACORE_REDIS_URL,?DATACORE_SMTP_PASSWORD,?DATACORE_METRICS_TOKEN
+      # /metrics is served by the API only, so only the API gets the switch and the token.
+      DATACORE_METRICS_ENABLED: ${DATACORE_METRICS_ENABLED:-false}
+      # Only the web proxy's network may set X-Forwarded-For (14a; the proxy overwrites it).
+      FORWARDED_ALLOW_IPS: ${DATACORE_EDGE_SUBNET:-172.31.240.0/28}
+    # edge: from the web proxy. egress: the SMTP relay. No published port.
+    networks: [internal, edge, egress, db, infisical]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/api/health/live', timeout=3).status == 200 else 1)"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    deploy:
+      resources:
+        limits: { cpus: "1.0", memory: 512M, pids: 256 }
+
+  worker:
+    <<: *backend
+    command: ["celery", "-A", "app.workers.celery_app", "worker", "--loglevel=INFO", "--concurrency=2", "-Q", "celery,interactive", "--without-heartbeat", "--without-gossip", "--without-mingle"]
+    environment: *worker-env
+    # egress: managed engines over NetBird, restricted by DATACORE_ENDPOINT_ALLOWED_NETWORKS.
+    networks: [internal, egress, db, infisical]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+    stop_grace_period: 60s
+    healthcheck:
+      <<: *worker-health
+      test: ["CMD-SHELL", "python -m app.core.bootstrap --inherit -- celery -A app.workers.celery_app inspect ping -d celery@$$HOSTNAME --timeout 5 | grep -q pong"]
+    deploy:
+      resources:
+        limits: { cpus: "1.0", memory: 512M, pids: 256 }
+
+  worker-sql:
+    <<: *backend
+    command: ["celery", "-A", "app.workers.celery_app", "worker", "--loglevel=INFO", "--concurrency=4", "-n", "sql@%h", "-Q", "sql", "--without-heartbeat", "--without-gossip", "--without-mingle"]
+    environment: *worker-env
+    networks: [internal, egress, db, infisical]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+    stop_grace_period: 60s
+    healthcheck:
+      <<: *worker-health
+      test: ["CMD-SHELL", "python -m app.core.bootstrap --inherit -- celery -A app.workers.celery_app inspect ping -d sql@$$HOSTNAME --timeout 5 | grep -q pong"]
+    deploy:
+      resources:
+        limits: { cpus: "1.0", memory: 768M, pids: 256 }
+
+  worker-transfer:
+    <<: *backend
+    command: ["celery", "-A", "app.workers.celery_app", "worker", "--loglevel=INFO", "--concurrency=2", "-n", "transfer@%h", "-Q", "transfer,migration", "--without-heartbeat", "--without-gossip", "--without-mingle"]
+    environment: *worker-env
+    networks: [internal, egress, db, infisical]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+    # Transfers checkpoint per batch; give a running batch time to commit before stopping.
+    stop_grace_period: 120s
+    healthcheck:
+      <<: *worker-health
+      test: ["CMD-SHELL", "python -m app.core.bootstrap --inherit -- celery -A app.workers.celery_app inspect ping -d transfer@$$HOSTNAME --timeout 5 | grep -q pong"]
+    deploy:
+      resources:
+        limits: { cpus: "1.5", memory: 1G, pids: 256 }
+
+  scheduler:
+    <<: *backend
+    command: ["celery", "-A", "app.workers.celery_app", "beat", "--loglevel=INFO", "--schedule", "/tmp/celerybeat-schedule"]
+    environment:
+      <<: *backend-env
+      DATACORE_BOOTSTRAP_KEYS: *keys-core
+    networks: [internal, db, infisical]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /tmp/celerybeat-schedule || test -s /tmp/celerybeat-schedule.db"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+    deploy:
+      resources:
+        limits: { cpus: "0.25", memory: 160M, pids: 256 }
+
+  frontend:
+    image: ${DATACORE_IMAGE_PREFIX:-datacore-}frontend:${DATACORE_VERSION:?set in production.vars}
+    <<: *hardening
+    user: "101:101"
+    # proxy: from Traefik. edge: to the API. No published port.
+    networks: [proxy, edge]
+    volumes:
+      # nginx takes the client address from Traefik only (14b, KI-018).
+      - ${DATACORE_REAL_IP_CONF:-./nginx/real-ip.conf}:/etc/nginx/conf.d/00-real-ip.conf:ro
+    depends_on:
+      api: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/ >/dev/null"]
+      interval: 15s
+      timeout: 3s
+      retries: 10
+    deploy:
+      resources:
+        limits: { cpus: "0.5", memory: 128M, pids: 256 }
+
+  acme-init:
+    # One-off: makes the certificate store writable by Traefik's user (the only root step).
+    image: &traefik-image traefik:v3.6.25@sha256:31267173a15b4944e797a76ffd9c419707c8d8b32fe5b610f80cd0cfa05f372d
+    user: "0:0"
+    restart: "no"
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    cap_add: [CHOWN, FOWNER]
+    read_only: true
+    network_mode: none
+    entrypoint: ["sh", "-c", "chown 10003:10001 /acme && chmod 0700 /acme && if [ -e /acme/acme.json ]; then chown 10003:10001 /acme/acme.json && chmod 0600 /acme/acme.json; fi"]
+    volumes: ["acme:/acme"]
+
+  traefik:
+    # TLS and HSTS in front of the web proxy, listening on the NetBird address only. Routes
+    # come from traefik/dynamic.yaml (file provider); no Docker socket. Incoming
+    # X-Forwarded-* headers are not trusted, so it sends the real client address on.
+    image: *traefik-image
+    <<: *hardening
+    user: "10003:10001"
+    command:
+      - --global.checknewversion=false
+      - --global.sendanonymoususage=false
+      - --log.format=json
+      - --accesslog=true
+      - --accesslog.format=json
+      - --ping=true
+      - --ping.entrypoint=ping
+      - --entrypoints.ping.address=:8082
+      - --entrypoints.web.address=:8080
+      - --entrypoints.web.http.redirections.entrypoint.to=:${DATACORE_HTTPS_PORT:-443}
+      - --entrypoints.web.http.redirections.entrypoint.scheme=https
+      - --entrypoints.websecure.address=:8443
+      - --entrypoints.websecure.http.tls=true
+      - --providers.file.filename=/etc/traefik/dynamic.yaml
+      - --providers.file.watch=false
+      - --certificatesresolvers.le.acme.email=${DATACORE_ACME_EMAIL:-}
+      - --certificatesresolvers.le.acme.storage=/acme/acme.json
+      - --certificatesresolvers.le.acme.caserver=${DATACORE_ACME_CA_SERVER:-https://acme-v02.api.letsencrypt.org/directory}
+      - --certificatesresolvers.le.acme.dnschallenge.provider=cloudflare
+      - --certificatesresolvers.le.acme.dnschallenge.resolvers=1.1.1.1:53,1.0.0.1:53
+    environment:
+      DATACORE_DOMAIN: ${DATACORE_DOMAIN:?set in production.vars}
+      DATACORE_RATE_AVERAGE: ${DATACORE_RATE_AVERAGE:-30}
+      DATACORE_RATE_BURST: ${DATACORE_RATE_BURST:-60}
+      # "le" (Let's Encrypt via Cloudflare DNS-01). Empty only in the local smoke test.
+      DATACORE_TLS_RESOLVER: ${DATACORE_TLS_RESOLVER-le}
+      DATACORE_TLS_SNI_STRICT: ${DATACORE_TLS_SNI_STRICT:-true}
+      # The token is a file written by file-secrets (memory only), never an env value.
+      CF_DNS_API_TOKEN_FILE: /run/traefik/cf_dns_token
+    volumes:
+      - ./traefik/dynamic.yaml:/etc/traefik/dynamic.yaml:ro
+      - traefik-run:/run/traefik:ro
+      - acme:/acme
+    # proxy: to the web proxy. egress: Let's Encrypt and the Cloudflare API.
+    networks: [proxy, egress]
+    ports:
+      - "${DATACORE_BIND_ADDRESS:?set in production.vars (the NetBird address)}:${DATACORE_HTTPS_PORT:-443}:8443"
+      - "${DATACORE_BIND_ADDRESS:?set in production.vars (the NetBird address)}:${DATACORE_HTTP_PORT:-80}:8080"
+    depends_on:
+      acme-init: { condition: service_completed_successfully }
+      file-secrets: { condition: service_healthy }
+      frontend: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "traefik", "healthcheck", "--ping", "--ping.entrypoint=ping", "--entrypoints.ping.address=:8082"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+    deploy:
+      resources:
+        limits: { cpus: "0.5", memory: 128M, pids: 256 }
+
+  backup:
+    # Encrypted dump of the metadata database (14c, D-106). Not part of `up`: run by
+    # scripts/backup.sh (daily cron). Reads with the app role, never the owner login.
+    profiles: [ops]
+    <<: *backend
+    image: ${DATACORE_IMAGE_PREFIX:-datacore-}backup:${DATACORE_VERSION:?set in production.vars}
+    restart: "no"
+    command: ["python", "-m", "app.ops.backup", "backup", "--out", "/backups"]
+    environment:
+      <<: *bootstrap-env
+      DATACORE_BOOTSTRAP_KEYS: DATACORE_DATABASE_URL
+      DATACORE_BACKUP_AGE_RECIPIENT: ${DATACORE_BACKUP_AGE_RECIPIENT:-}
+      DATACORE_BACKUP_KEEP_DAYS: ${DATACORE_BACKUP_KEEP_DAYS:-7}
+    volumes: ["${DATACORE_BACKUP_DIR:-./backups}:/backups"]
+    networks: [db, infisical]
+
+  restore:
+    # Restores a backup into a new, empty database and verifies it (docs/RUNBOOKS.md). Needs
+    # the owner login and the offline age key, mounted only for the run.
+    profiles: [ops]
+    <<: *backend
+    image: ${DATACORE_IMAGE_PREFIX:-datacore-}backup:${DATACORE_VERSION:?set in production.vars}
+    restart: "no"
+    command: ["python", "-m", "app.ops.backup", "--help"]
+    environment:
+      <<: *bootstrap-env
+      DATACORE_BOOTSTRAP_KEYS: DATACORE_OWNER_DATABASE_URL,DATACORE_DATABASE_URL=DATACORE_APP_DATABASE_URL
+    volumes: ["${DATACORE_BACKUP_DIR:-./backups}:/backups:ro"]
+    networks: [db, infisical]
+
+secrets:
+  infisical_client_secret:
+    # Created by the operator: owner 10001, mode 0400 (docs/DEPLOYMENT.md). Gitignored.
+    file: ./secrets/infisical_client_secret
+
+networks:
+  # DataCore only, no route out.
+  internal: { internal: true }
+  # Traefik → web proxy. Fixed subnet so nginx trusts forwarded addresses from Traefik alone.
+  # It must equal set_real_ip_from in the real-ip file (nginx/real-ip.conf by default). If it
+  # overlaps a network on the host, set DATACORE_PROXY_SUBNET and point DATACORE_REAL_IP_CONF
+  # at a copy of that file with the same subnet (KI-109).
+  proxy:
+    ipam:
+      config: [{ subnet: "${DATACORE_PROXY_SUBNET:-172.31.240.16/28}" }]
+  # Web proxy → API. Fixed subnet so the API trusts forwarded addresses from it alone.
+  edge:
+    ipam:
+      config: [{ subnet: "${DATACORE_EDGE_SUBNET:-172.31.240.0/28}" }]
+  # Outbound: managed engines over NetBird (workers), the SMTP relay (API), Let's Encrypt and
+  # Cloudflare (Traefik).
+  egress: {}
+  # Existing networks on the DataCore host (inspect them first, never create them from here).
+  db:
+    name: ${DATACORE_DB_NETWORK:?set in production.vars}
+    external: true
+  infisical:
+    name: ${DATACORE_INFISICAL_NETWORK:?set in production.vars}
+    external: true
+
+volumes:
+  redisdata: {}
+  # Let's Encrypt account and certificates; keep across restarts (rate limits).
+  acme: {}
+  traefik-run:
+    driver: local
+    driver_opts: { type: tmpfs, device: tmpfs, o: "size=64k,uid=10001,gid=10001,mode=0750" }
+  redis-run:
+    driver: local
+    driver_opts: { type: tmpfs, device: tmpfs, o: "size=64k,uid=10001,gid=10001,mode=0750" }

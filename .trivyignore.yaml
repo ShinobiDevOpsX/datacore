@@ -1,0 +1,6 @@
+# Trivy findings accepted on purpose. Each entry is scoped to its path and says why.
+misconfigurations:
+  - id: DS-0002
+    paths:
+      - deployment/ci/Dockerfile
+    statement: CI runner needs the host Docker socket (root-equivalent) and Jenkins' root-owned workspace; not deployed (KI-119, D-108).

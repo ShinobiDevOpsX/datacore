@@ -1,0 +1,56 @@
+# DataCore routes for Traefik (Phase 14b, D-104). Read once by the file provider; no Docker
+# socket is mounted. Values come from the Traefik container's environment (compose.prod.yaml).
+http:
+  routers:
+    datacore:
+      rule: Host(`{{ env "DATACORE_DOMAIN" }}`)
+      entryPoints: [websecure]
+      service: frontend
+      middlewares: [rate-limit, security-headers]
+      tls:
+        options: default
+{{- if env "DATACORE_TLS_RESOLVER" }}
+        certResolver: {{ env "DATACORE_TLS_RESOLVER" }}
+        domains:
+          - main: {{ env "DATACORE_DOMAIN" }}
+{{- end }}
+
+  services:
+    frontend:
+      loadBalancer:
+        passHostHeader: true
+        servers:
+          - url: http://frontend:8080
+
+  middlewares:
+    # Per client address (Traefik sees the NetBird peer's address directly). Generous for a
+    # person using the UI; stops one client from flooding the API (14e). Login, reset and MFA
+    # have their own stricter limits in the API.
+    rate-limit:
+      rateLimit:
+        average: {{ env "DATACORE_RATE_AVERAGE" | default "30" }}
+        burst: {{ env "DATACORE_RATE_BURST" | default "60" }}
+        period: 1s
+    # The web proxy (nginx) sets CSP, frame, referrer and nosniff headers; Traefik adds HSTS.
+    security-headers:
+      headers:
+        stsSeconds: 31536000
+        stsIncludeSubdomains: false
+        stsPreload: false
+        contentTypeNosniff: true
+        frameDeny: true
+        referrerPolicy: no-referrer
+
+tls:
+  options:
+    default:
+      minVersion: VersionTLS12
+      # Only the DataCore name is served; unknown names get no certificate.
+      sniStrict: {{ env "DATACORE_TLS_SNI_STRICT" | default "true" }}
+      cipherSuites:
+        - TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384
+        - TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384
+        - TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305
+        - TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305
+        - TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256
+        - TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256

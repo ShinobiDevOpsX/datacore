@@ -1,0 +1,41 @@
+# Secrets: never commit (SEC §4)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.kdbx
+secrets/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Node
+node_modules/
+dist/
+.vite/
+
+# Tooling / OS
+.idea/
+.vscode/
+.DS_Store
+*.log
+sbom/
+
+# Package manager caches
+.pnpm-store/
+
+# Production settings filled in on the server (no secrets, but host-specific)
+deployment/production.vars
+deployment/release.vars*
+.datacore-ci-tmp-*/
+deployment/release/reports/
+deployment/backups/
