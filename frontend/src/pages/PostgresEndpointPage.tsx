@@ -24,6 +24,7 @@ import {
   RoleActions,
 } from '@/features/postgres/Changes'
 import { type Column, DataTable, QueryState } from '@/features/postgres/DataTable'
+import { UsersTab } from '@/features/postgres/Users'
 
 const bytes = (key: string) => (r: Row) => formatBytes(r[key])
 const str = (v: unknown) => (typeof v === 'string' ? v : '')
@@ -542,7 +543,7 @@ function Statistics({ id }: { id: string }) {
 
 // ------------------------------------------------------------------ page
 
-type Tab = 'explorer' | 'roles' | 'activity' | 'stats'
+type Tab = 'explorer' | 'users' | 'roles' | 'activity' | 'stats'
 
 export function PostgresEndpointPage() {
   const { id = '' } = useParams()
@@ -583,7 +584,8 @@ export function PostgresEndpointPage() {
       <Tabs<Tab>
         tabs={[
           ['explorer', 'Explorer'],
-          ['roles', 'Users & privileges'],
+          ['users', 'Users'],
+          ['roles', 'Roles & privileges'],
           ['activity', 'Activity'],
           ['stats', 'Statistics'],
         ]}
@@ -591,6 +593,7 @@ export function PostgresEndpointPage() {
         onChange={setTab}
       />
       {tab === 'explorer' && <Explorer id={id} />}
+      {tab === 'users' && ep && <UsersTab ep={ep} />}
       {tab === 'roles' && ep && <Roles ep={ep} />}
       {tab === 'activity' && ep && <Activity ep={ep} />}
       {tab === 'stats' && <Statistics id={id} />}
