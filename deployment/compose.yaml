@@ -118,7 +118,8 @@ services:
       # CIDRs endpoints may resolve into; empty refuses every connection (D-042).
       DATACORE_ENDPOINT_ALLOWED_NETWORKS: ${DATACORE_ENDPOINT_ALLOWED_NETWORKS:-[]}
     volumes: ["./secrets:/run/datacore:ro"]
-    networks: [internal]
+    # egress: managed engines (e.g. over NetBird), limited by DATACORE_ENDPOINT_ALLOWED_NETWORKS.
+    networks: [internal, egress]
     <<: *hardening
     depends_on:
       migrate: { condition: service_completed_successfully }
@@ -147,7 +148,8 @@ services:
       # CIDRs endpoints may resolve into; empty refuses every connection (D-042).
       DATACORE_ENDPOINT_ALLOWED_NETWORKS: ${DATACORE_ENDPOINT_ALLOWED_NETWORKS:-[]}
     volumes: ["./secrets:/run/datacore:ro"]
-    networks: [internal]
+    # egress: managed engines (e.g. over NetBird), limited by DATACORE_ENDPOINT_ALLOWED_NETWORKS.
+    networks: [internal, egress]
     <<: *hardening
     depends_on:
       migrate: { condition: service_completed_successfully }
@@ -177,7 +179,8 @@ services:
       # CIDRs endpoints may resolve into; empty refuses every connection (D-042).
       DATACORE_ENDPOINT_ALLOWED_NETWORKS: ${DATACORE_ENDPOINT_ALLOWED_NETWORKS:-[]}
     volumes: ["./secrets:/run/datacore:ro"]
-    networks: [internal]
+    # egress: managed engines (e.g. over NetBird), limited by DATACORE_ENDPOINT_ALLOWED_NETWORKS.
+    networks: [internal, egress]
     <<: *hardening
     depends_on:
       migrate: { condition: service_completed_successfully }
@@ -248,8 +251,11 @@ services:
 
 networks:
   edge: {}
-  # No outbound internet. Phase 3 adds a separate egress network for NetBird-reachable engines.
+  # No outbound internet: the metadata database, Redis and DataCore's own services.
   internal: { internal: true }
+  # Outbound for the workers only, to managed engines (like compose.prod.yaml). Which hosts
+  # they may connect to is limited by DATACORE_ENDPOINT_ALLOWED_NETWORKS (D-042).
+  egress: {}
 
 volumes:
   pgdata: {}
