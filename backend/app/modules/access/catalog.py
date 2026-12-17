@@ -235,6 +235,11 @@ PERMISSIONS: dict[str, PermissionDef] = {
             "Grant/revoke PostgreSQL database, schema, table, sequence and function privileges.",
             org_only=False,
         ),
+        PermissionDef(
+            "settings.read",
+            "See the Settings page: integration status and tests, effective policies and the"
+            " audit log size (never secret values).",
+        ),
     ]
 }
 

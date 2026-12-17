@@ -26,7 +26,7 @@ export interface NavItem {
 }
 
 /** Highest roadmap phase whose modules are built. */
-export const DELIVERED_PHASE = 13
+export const DELIVERED_PHASE = 16
 
 export const isDelivered = (item: NavItem) => item.phase <= DELIVERED_PHASE
 
@@ -44,5 +44,5 @@ export const NAV_ITEMS: NavItem[] = [
   { path: '/retention', label: 'Retention', icon: FileClock, phase: 11 },
   { path: '/monitoring', label: 'Monitoring', icon: Activity, phase: 12 },
   { path: '/audit', label: 'Audit & Approvals', icon: ShieldCheck, phase: 13 },
-  { path: '/settings', label: 'Settings', icon: Settings, phase: 14 },
+  { path: '/settings', label: 'Settings', icon: Settings, phase: 16, permission: 'settings.read' },
 ]

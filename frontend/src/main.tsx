@@ -21,6 +21,7 @@ import { NotFoundPage } from '@/pages/NotFoundPage'
 import { OverviewPage } from '@/pages/OverviewPage'
 import { PlannedModulePage } from '@/pages/PlannedModulePage'
 import { SecurityPage } from '@/pages/SecurityPage'
+import { SettingsPage } from '@/pages/SettingsPage'
 import { SetupPage } from '@/pages/SetupPage'
 import { RedisPage } from '@/pages/RedisPage'
 import { RedisEndpointPage } from '@/pages/RedisEndpointPage'
@@ -72,6 +73,7 @@ const router = createBrowserRouter([
           { path: 'retention', element: <RetentionPage /> },
           { path: 'monitoring', element: <MonitoringPage /> },
           { path: 'audit', element: <AuditPage /> },
+          { path: 'settings', element: <SettingsPage /> },
           ...NAV_ITEMS.filter((i) => !isDelivered(i)).map((item) => ({
             path: item.path,
             element: <PlannedModulePage item={item} />,

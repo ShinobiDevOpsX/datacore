@@ -16,6 +16,7 @@ from app.api import (
     postgres,
     redis_api,
     retention_api,
+    settings_api,
     setup_api,
     sql_api,
     transfers_api,
@@ -64,6 +65,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     api.include_router(retention_api.router)
     api.include_router(monitoring_api.router)
     api.include_router(audit_api.router)
+    api.include_router(settings_api.router)
     app.include_router(api)
     app.include_router(metrics_router)
     install_error_handlers(app)

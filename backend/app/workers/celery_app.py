@@ -17,6 +17,7 @@ def make_celery() -> Celery:
             "app.workers.migration_tasks",
             "app.workers.retention_tasks",
             "app.workers.monitoring_tasks",
+            "app.workers.settings_tasks",
         ],
     )
     app.conf.update(
@@ -57,6 +58,8 @@ def make_celery() -> Celery:
             "datacore.retention.policy_run": {"queue": "interactive"},
             "datacore.monitoring.prometheus": {"queue": "interactive"},
             "datacore.monitoring.labels": {"queue": "interactive"},
+            "datacore.settings.describe": {"queue": "interactive"},
+            "datacore.settings.test": {"queue": "interactive"},
             # Scheduled policy runs may take a while: the long-job worker (D-088).
             "datacore.retention.policies": {"queue": "transfer"},
         },

@@ -43,6 +43,9 @@ Phases come from [SPEC.md §11](SPEC.md#11-development-roadmap). Security rules 
 | 14d | Jenkins CI and deploys | ✅ Accepted (D-109); owner setup pending (KI-118) |
 | 14e | Load and security testing, release candidate | ✅ Accepted (D-111) |
 | 15a | First-admin setup page with a one-time server code | ✅ Accepted (D-114) |
+| 16a | Settings page (view only) and integration tests | ✅ Accepted (D-118) |
+| 16b | Custom roles | ⏸ After 16a |
+| 16c | Policies editable in the UI | ⏸ After 16b |
 
 ## Phase 0 completion checklist
 - [x] Repository inspected (it was empty apart from the project brief)
@@ -661,6 +664,20 @@ Phases come from [SPEC.md §11](SPEC.md#11-development-roadmap). Security rules 
 | `prod-smoke.sh` (step 4) | 25/25: Traefik healthy and serving HTTPS on the bind address only; HTTP → HTTPS redirect; HSTS and CSP; TLS 1.1 and older refused; only Traefik publishes ports, no Docker socket mounted; the API records the client address Traefik saw, never a forged X-Forwarded-For; all 14a checks still pass |
 | `check-endpoints` (integration) | healthy endpoint → network ok, healthy, audited as `endpoint.test` by system; closed port → unreachable, skipped; off-allowlist host → not allowed; CLI exits 1 while anything is unhealthy and prints no password |
 | Not testable locally | Let's Encrypt issuance via Cloudflare (needs the real domain and token); TLS to real engines (none use TLS yet, KI-011/KI-032) |
+
+## Phase 16a checklist
+- [x] `settings.read` permission (Admin), migration 0027
+- [x] `GET /api/settings`: integrations (API and worker side), effective policies with their source, audit log size; secrets only as set/not set
+- [x] `POST /api/settings/test/{secrets,smtp,prometheus,grafana}`: worker-side tests, SMTP to the admin's own address, audited, rate-limited
+- [x] Settings page; sidebar placeholder removed, item shown only with `settings.read`
+
+## Phase 16a test results (2026-12-17)
+| Check | Result |
+|---|---|
+| Targeted backend run (lint, mypy, alembic check, `test_settings.py`, `test_audit_db.py`, `test_access_flow.py`, unit) | 4 new tests pass: no secret values in the page, Viewer and signed-out refused, all four tests pass against stub Prometheus/Grafana and audited, failures explain why, page loads when no worker answers |
+| Frontend type-check, build, lint | ✅ |
+| Full suite (`ci.sh test`, isolated from the dev stack) | 260 backend tests passed; frontend OK; dev stack OK; production smoke 45/45; gitleaks no leaks. Trivy then failed on CVE-2026-38754 (HIGH, busybox in the frontend's Alpine base, published after the cached `apk upgrade` layer was built; unrelated to 16a). Rebuilt the frontend image without cache (busybox 1.37.0-r33) and re-ran the scans: "Scans passed" |
+| Browser, fresh demo stack (port 18080) | Settings in the sidebar for an admin, no phase placeholder; worker details shown (secret provider, allowed network); test email arrived in Mailpit for the admin only; secret store, Prometheus and Grafana tests fail with clear reasons where not set up; badge wrapping fixed |
 
 ## Phase 15a checklist
 - [x] `setup_code` table (migration 0026) and `app.cli setup-code`
