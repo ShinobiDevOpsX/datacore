@@ -39,7 +39,7 @@ export function PostgresPage() {
   return (
     <div className="space-y-4">
       <div>
-        <h1 className="text-xl font-semibold">PostgreSQL</h1>
+        <h1 className="text-xl font-semibold tracking-tight">PostgreSQL</h1>
         <p className="text-sm text-muted-foreground">
           Browse databases, watch activity, and manage users and privileges. On production, changes go
           through approval (cancelling queries doesn't).

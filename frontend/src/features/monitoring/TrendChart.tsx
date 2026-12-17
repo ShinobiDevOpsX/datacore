@@ -1,10 +1,12 @@
 // One measure over time, one series, one axis. Loaded lazily so ECharts stays out of the
-// main bundle (D-090). Colours: the validated reference blue (light #257de0 / dark #338ced).
+// main bundle (D-090). Colours: the validated reference blue (light #257de0 / dark #338ced);
+// axes and grid follow the theme tokens (D-129).
 import { LineChart } from 'echarts/charts'
 import { GridComponent, TooltipComponent } from 'echarts/components'
 import * as echarts from 'echarts/core'
 import { CanvasRenderer } from 'echarts/renderers'
 import { useEffect, useRef } from 'react'
+import { useThemeStore } from '@/stores/theme'
 
 echarts.use([LineChart, GridComponent, TooltipComponent, CanvasRenderer])
 
@@ -23,11 +25,13 @@ export default function TrendChart({
   format: (v: number) => string
 }) {
   const host = useRef<HTMLDivElement>(null)
+  const theme = useThemeStore((s) => s.theme)
   useEffect(() => {
     if (!host.current) return
-    const dark = document.documentElement.classList.contains('dark')
-    const ink = dark ? '#a3a3a3' : '#737373'
-    const grid = dark ? '#2a2a2a' : '#ececec'
+    const dark = theme === 'dark'
+    // Axis ink and grid match the muted-foreground and border tokens (D-129).
+    const ink = dark ? '#8b949e' : '#5f6873'
+    const grid = dark ? '#232932' : '#e3e6ea'
     const line = dark ? '#338ced' : '#257de0'
     const chart = echarts.init(host.current, undefined, { renderer: 'canvas' })
     chart.setOption({
@@ -69,6 +73,6 @@ export default function TrendChart({
       resize.disconnect()
       chart.dispose()
     }
-  }, [points, label, format])
+  }, [points, label, format, theme])
   return <div ref={host} className="h-40 w-full" role="img" aria-label={`${label} over time`} />
 }

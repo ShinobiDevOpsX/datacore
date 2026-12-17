@@ -169,7 +169,7 @@ function AnalysisView({ analysis }: { analysis: Analysis }) {
     <div className="space-y-2">
       <div className="flex flex-wrap gap-3 text-sm">
         {analysis.ok ? (
-          <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400">
+          <span className="inline-flex items-center gap-1 text-success">
             <CheckCircle2 className="size-4" aria-hidden /> Checks passed
           </span>
         ) : (
@@ -178,11 +178,11 @@ function AnalysisView({ analysis }: { analysis: Analysis }) {
           </span>
         )}
         {analysis.destructive && (
-          <span className="inline-flex items-center gap-1 text-amber-600 dark:text-amber-400">
+          <span className="inline-flex items-center gap-1 text-warning">
             <AlertTriangle className="size-4" aria-hidden /> Destructive
           </span>
         )}
-        {!analysis.transactional && <span className="text-amber-600 dark:text-amber-400">Has statements that can't run in a transaction</span>}
+        {!analysis.transactional && <span className="text-warning">Has statements that can't run in a transaction</span>}
       </div>
       {analysis.errors.map((e) => (
         <ErrorText key={e}>{e}</ErrorText>
@@ -207,11 +207,11 @@ function AnalysisView({ analysis }: { analysis: Analysis }) {
                   <td className="py-1.5 text-xs">
                     {s.error && <p className="text-destructive">{s.error}</p>}
                     {s.destructive.map((d) => (
-                      <p key={d} className="text-amber-600 dark:text-amber-400">
+                      <p key={d} className="text-warning">
                         {d}
                       </p>
                     ))}
-                    {!s.transactional && <p className="text-amber-600 dark:text-amber-400">Can't run in a transaction: a dry run skips it.</p>}
+                    {!s.transactional && <p className="text-warning">Can't run in a transaction: a dry run skips it.</p>}
                     {!s.error && s.destructive.length === 0 && s.transactional && <span className="text-muted-foreground">—</span>}
                   </td>
                 </tr>
@@ -228,7 +228,7 @@ function DryRunBadge({ run }: { run: DryRun | null | undefined }) {
   if (!run) return <span className="text-xs text-muted-foreground">not run</span>
   if (!run.current) return <span className="text-xs text-muted-foreground">outdated</span>
   return run.ok ? (
-    <span className="text-xs text-emerald-600 dark:text-emerald-400">passed</span>
+    <span className="text-xs text-success">passed</span>
   ) : (
     <span className="text-xs text-destructive">failed</span>
   )
@@ -237,7 +237,7 @@ function DryRunBadge({ run }: { run: DryRun | null | undefined }) {
 function DryRunResult({ run }: { run: DryRun }) {
   return (
     <div className="space-y-1 text-xs">
-      <p className={run.ok ? 'text-emerald-600 dark:text-emerald-400' : 'text-destructive'}>
+      <p className={run.ok ? 'text-success' : 'text-destructive'}>
         {run.ok ? 'Dry run passed' : 'Dry run failed'} · {new Date(run.at).toLocaleString()}
         {run.current ? '' : ' · the script changed since'}
       </p>
@@ -370,7 +370,7 @@ function MigrationForm({
         {track.engine === 'clickhouse' ? ' ClickHouse changes are never transactional, so a recovery plan is always expected.' : ''}
       </p>
       {m?.recovery_needed && (
-        <p className="inline-flex items-center gap-1 text-sm text-amber-600 dark:text-amber-400">
+        <p className="inline-flex items-center gap-1 text-sm text-warning">
           <AlertTriangle className="size-4" aria-hidden /> This migration needs a recovery script or notes.
         </p>
       )}
@@ -420,7 +420,7 @@ function MigrationForm({
             PostgreSQL: the saved script runs in a transaction on the stage and is always rolled back (it needs the endpoint's management login). ClickHouse: a
             syntax check only. Production stages aren't dry-run: the migration must be applied on a lower stage first, then the run needs approval.
           </p>
-          {dirty && <p className="text-xs text-amber-600 dark:text-amber-400">Save your changes first: dry runs use the saved script.</p>}
+          {dirty && <p className="text-xs text-warning">Save your changes first: dry runs use the saved script.</p>}
           <ul className="space-y-2">
             {track.stages.map((s) => {
               const run = stageRun?.stage === s.id ? stageRun.run : m.dry_runs[s.id]
@@ -470,7 +470,7 @@ const STATUS_TEXT: Record<StageStatus | 'queued' | 'running', string> = {
 function StatusBadge({ status }: { status: StageStatus | 'queued' | 'running' }) {
   const tone =
     status === 'applied'
-      ? 'text-emerald-600 dark:text-emerald-400'
+      ? 'text-success'
       : status === 'partial' || status === 'unknown'
         ? 'text-destructive'
         : status === 'queued' || status === 'running'
@@ -627,7 +627,7 @@ function History({ trackId }: { trackId: string }) {
                 <td className="py-1.5 pr-3 text-xs">{r.stage}</td>
                 <td className="py-1.5 pr-3 text-xs">{r.kind}</td>
                 <td className="py-1.5 pr-3 text-xs">
-                  <span className={r.state === 'succeeded' ? 'text-emerald-600 dark:text-emerald-400' : r.state === 'failed' || r.state === 'interrupted' ? 'text-destructive' : ''}>
+                  <span className={r.state === 'succeeded' ? 'text-success' : r.state === 'failed' || r.state === 'interrupted' ? 'text-destructive' : ''}>
                     {r.state}
                   </span>
                   {r.changed && r.state !== 'succeeded' && r.state !== 'cancelled' ? ` · ${CHANGED_TEXT[r.changed]}` : ''}
@@ -705,8 +705,8 @@ function TrackView({ id, endpoints, onEdit }: { id: string; endpoints: Migration
                   <td className="py-1.5 pr-3">{m.name}</td>
                   <td className="py-1.5 pr-3 text-xs">
                     {m.ok ? 'ok' : <span className="text-destructive">needs changes</span>}
-                    {m.destructive && <span className="text-amber-600 dark:text-amber-400"> · destructive</span>}
-                    {!m.transactional && <span className="text-amber-600 dark:text-amber-400"> · non-transactional</span>}
+                    {m.destructive && <span className="text-warning"> · destructive</span>}
+                    {!m.transactional && <span className="text-warning"> · non-transactional</span>}
                   </td>
                   {t.stages.map((s) => (
                     <td key={s.id} className="py-1.5 pr-3">
@@ -803,7 +803,7 @@ function ComparisonView({ c }: { c: Comparison }) {
       <p className="text-xs text-muted-foreground">
         A: {c.a.label} · {c.a.database} ({c.tables_a} tables) — B: {c.b.label} · {c.b.database} ({c.tables_b} tables)
       </p>
-      {c.same && <p className="text-emerald-600 dark:text-emerald-400">The schemas match.</p>}
+      {c.same && <p className="text-success">The schemas match.</p>}
       {c.only_in_a.length > 0 && (
         <p>
           <span className="font-medium">Only in A:</span> <span className="font-mono text-xs">{c.only_in_a.join(', ')}</span>
@@ -841,7 +841,7 @@ export function MigrationsPage() {
   return (
     <div className="space-y-4">
       <div>
-        <h1 className="text-xl font-semibold">Schema Migrations</h1>
+        <h1 className="text-xl font-semibold tracking-tight">Schema Migrations</h1>
         <p className="text-sm text-muted-foreground">
           Versioned migration scripts per database, checked for destructive and non-transactional changes, dry-run on lower stages, and compared across
           environments. Migrations are applied stage by stage with their history kept; on production each run needs approval.

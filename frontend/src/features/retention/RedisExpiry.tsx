@@ -88,7 +88,7 @@ export function RedisExpiry({ ep, blocked }: { ep: RetentionEndpoint; blocked: s
                     <tr key={shown(g.prefix)} className="border-t border-border align-top">
                       <td className="py-1.5 pr-3 font-mono text-xs break-all">{shown(g.prefix)}</td>
                       <td className="py-1.5 pr-3 text-xs">{g.keys.toLocaleString()}</td>
-                      <td className={`py-1.5 pr-3 text-xs ${g.without_ttl ? 'text-amber-700 dark:text-amber-400' : ''}`}>
+                      <td className={`py-1.5 pr-3 text-xs ${g.without_ttl ? 'text-warning' : ''}`}>
                         {g.without_ttl.toLocaleString()}
                         {g.samples_without.length > 0 && (
                           <span className="block break-all font-mono text-muted-foreground">{g.samples_without.map(shown).join(', ')}</span>
@@ -197,7 +197,7 @@ export function RedisExpiry({ ep, blocked }: { ep: RetentionEndpoint; blocked: s
         )}
         {apply.isError && <ErrorText>{errorText(apply.error)}</ErrorText>}
         {apply.data && (
-          <p className="text-sm text-emerald-700 dark:text-emerald-400">
+          <p className="text-sm text-success">
             TTL set on {apply.data.applied.toLocaleString()} keys{apply.data.skipped ? `; ${apply.data.skipped} skipped (got a TTL or were removed meanwhile)` : ''}.
             {apply.data.truncated ? ' More keys may match: preview again.' : ''}
           </p>
@@ -304,7 +304,7 @@ function BulkDelete({ ep, blocked }: { ep: RetentionEndpoint; blocked: string | 
         </div>
       )}
       {run.isError && <ErrorText>{errorText(run.error)}</ErrorText>}
-      {run.data && <p className="text-sm text-emerald-700 dark:text-emerald-400">{run.data.deleted.toLocaleString()} keys deleted.</p>}
+      {run.data && <p className="text-sm text-success">{run.data.deleted.toLocaleString()} keys deleted.</p>}
     </Card>
   )
 }

@@ -256,7 +256,7 @@ export function EndpointsTab() {
         <Card key={envId} className="space-y-1">
           <CardTitle>
             {list[0]?.environment}
-            {list[0]?.is_production && <span className="ml-2 align-middle text-xs font-normal text-amber-700 dark:text-amber-400">production</span>}
+            {list[0]?.is_production && <span className="ml-2 align-middle text-xs font-normal text-warning">production</span>}
           </CardTitle>
           <GrafanaList links={(grafana.data ?? []).filter((l) => l.environment_id === envId)} canManage={Boolean(cfg?.can_manage)} />
           {cfg?.can_manage && cfg.grafana_url && <AddGrafanaLink target={{ environment_id: envId }} base={cfg.grafana_url} />}

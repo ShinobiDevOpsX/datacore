@@ -74,7 +74,7 @@ export function EmployeesPage() {
 
   return (
     <div className="max-w-5xl space-y-4">
-      <h1 className="text-xl font-semibold">Employees & Access</h1>
+      <h1 className="text-xl font-semibold tracking-tight">Employees & Access</h1>
       {session?.permissions.includes('employee.invite') && <InviteForm />}
       <Card className="overflow-x-auto p-0">
         {employees.isError ? (

@@ -201,7 +201,7 @@ function ServiceCard({ s }: { s: Service }) {
               <Link className="hover:underline" to={lk.page}>
                 {lk.endpoint}
               </Link>
-              {lk.is_production && <span className="ml-1 text-xs text-amber-700 dark:text-amber-400">production</span>}
+              {lk.is_production && <span className="ml-1 text-xs text-warning">production</span>}
             </span>
             <span className="flex items-center gap-2">
               <HealthBadge health={lk.health} />

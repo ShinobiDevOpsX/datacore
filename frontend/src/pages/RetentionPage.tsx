@@ -42,7 +42,7 @@ function changeBlock(ep: RetentionEndpoint): string | null {
 function Results({ r }: { r: ChangeResult }) {
   return (
     <div className="space-y-1 rounded-md border border-border p-2 text-xs">
-      <p className={r.error ? 'text-destructive' : 'text-emerald-600 dark:text-emerald-400'}>
+      <p className={r.error ? 'text-destructive' : 'text-success'}>
         {r.done} of {r.results.length} done{r.error ? ` · ${r.error}` : ''}
       </p>
       <ul className="text-muted-foreground">
@@ -437,7 +437,7 @@ export function RetentionPage() {
   return (
     <div className="space-y-4">
       <div>
-        <h1 className="text-xl font-semibold">Retention</h1>
+        <h1 className="text-xl font-semibold tracking-tight">Retention</h1>
         <p className="text-sm text-muted-foreground">
           How long each engine keeps data, and partition lifecycle for PostgreSQL and ClickHouse: archive or drop partitions older than a cutoff, and create
           upcoming PostgreSQL partitions, daily policies, and Redis key expiry by prefix.

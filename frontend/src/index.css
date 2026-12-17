@@ -1,21 +1,70 @@
 @import 'tailwindcss';
 
-/* shadcn/ui-style design tokens (neutral). */
+/* `dark:` follows the theme class on <html>, not the OS setting (D-129). */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Design tokens (D-129). Dark is the default, so a page painted before the theme
+   script runs is dark too; `.light` on <html> switches to the light set. The CSP
+   allows no inline scripts, so the class is set from main.tsx before React renders. */
 @theme {
-  --color-background: oklch(0.985 0 0);
-  --color-foreground: oklch(0.205 0 0);
-  --color-card: oklch(1 0 0);
-  --color-muted: oklch(0.97 0 0);
-  --color-muted-foreground: oklch(0.556 0 0);
-  --color-border: oklch(0.922 0 0);
-  --color-primary: oklch(0.205 0 0);
-  --color-primary-foreground: oklch(0.985 0 0);
-  --color-success: oklch(0.6 0.15 150);
-  --color-destructive: oklch(0.577 0.245 27.3);
+  --color-background: #0b0d10;
+  --color-foreground: #e6e8eb;
+  --color-sidebar: #0f1216;
+  --color-card: #11151a;
+  --color-muted: #1a1f26;
+  --color-muted-foreground: #8b949e;
+  --color-border: #232932;
+  --color-primary: #e6e8eb;
+  --color-primary-foreground: #0b0d10;
+  --color-accent: #7c9cff;
+  --color-success: #4cc38a;
+  --color-warning: #f0a35e;
+  --color-destructive: #f26d6d;
   --radius-lg: 0.625rem;
+  --radius-xl: 0.75rem;
+}
+
+.light {
+  --color-background: #f7f8fa;
+  --color-foreground: #16191d;
+  --color-sidebar: #fbfbfc;
+  --color-card: #ffffff;
+  --color-muted: #f0f2f5;
+  --color-muted-foreground: #5f6873;
+  --color-border: #e3e6ea;
+  --color-primary: #16191d;
+  --color-primary-foreground: #ffffff;
+  --color-accent: #3d63dd;
+  --color-success: #18794e;
+  --color-warning: #a35200;
+  --color-destructive: #cd2b31;
+}
+
+:root {
+  color-scheme: dark;
+}
+
+:root.light {
+  color-scheme: light;
+}
+
+/* A bare `border` uses the border token, not the text colour (Tailwind v4 default). */
+@layer base {
+  *,
+  ::before,
+  ::after,
+  ::backdrop {
+    border-color: var(--color-border);
+  }
 }
 
 body {
   @apply bg-background text-foreground antialiased;
   font-family: ui-sans-serif, system-ui, sans-serif;
+}
+
+/* Thin, quiet scrollbars that match the surface. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-border) transparent;
 }

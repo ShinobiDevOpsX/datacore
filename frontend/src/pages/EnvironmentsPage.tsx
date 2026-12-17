@@ -61,7 +61,7 @@ export function EnvironmentsPage() {
   return (
     <div className="max-w-5xl space-y-4">
       <div className="flex items-center justify-between">
-        <h1 className="text-xl font-semibold">Environments</h1>
+        <h1 className="text-xl font-semibold tracking-tight">Environments</h1>
         <label className="flex items-center gap-2 text-sm text-muted-foreground">
           <input type="checkbox" checked={showArchived} onChange={(e) => setShowArchived(e.target.checked)} />
           Show archived

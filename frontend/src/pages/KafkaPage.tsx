@@ -40,7 +40,7 @@ export function KafkaPage() {
   return (
     <div className="space-y-4">
       <div>
-        <h1 className="text-xl font-semibold">Kafka / Redpanda</h1>
+        <h1 className="text-xl font-semibold tracking-tight">Kafka / Redpanda</h1>
         <p className="text-sm text-muted-foreground">
           Brokers, topics, partitions, offsets, settings, consumer groups with lag, and ACLs for Kafka and Redpanda.
           Message contents are never shown. Changes need a management login (or, on clusters without logins, an Admin's permission) and are blocked on production.

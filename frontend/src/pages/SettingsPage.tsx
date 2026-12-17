@@ -169,7 +169,7 @@ export function SettingsPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-xl font-semibold">Settings</h1>
+        <h1 className="text-xl font-semibold tracking-tight">Settings</h1>
         <p className="text-sm text-muted-foreground">
           How this DataCore is connected and which policies apply. Integration addresses and credentials come from the
           server's configuration and can't be changed here; secret values are never shown, only whether they are set.

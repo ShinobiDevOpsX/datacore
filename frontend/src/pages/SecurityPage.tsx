@@ -101,7 +101,7 @@ export function SecurityPage() {
 
   return (
     <div className="max-w-2xl space-y-4">
-      <h1 className="text-xl font-semibold">Account security</h1>
+      <h1 className="text-xl font-semibold tracking-tight">Account security</h1>
       {newCodes && (
         <Card>
           <CardTitle className="mb-3">New recovery codes</CardTitle>

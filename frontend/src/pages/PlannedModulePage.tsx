@@ -4,7 +4,7 @@ import type { NavItem } from '@/config/navigation'
 export function PlannedModulePage({ item }: { item: NavItem }) {
   return (
     <div className="space-y-6">
-      <h1 className="text-xl font-semibold">{item.label}</h1>
+      <h1 className="text-xl font-semibold tracking-tight">{item.label}</h1>
       <Card>
         <CardTitle>Not available yet</CardTitle>
         <CardDescription className="mt-1">

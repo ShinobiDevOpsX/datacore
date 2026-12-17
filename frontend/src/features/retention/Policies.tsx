@@ -59,7 +59,7 @@ function PolicyRow({ p }: { p: Policy }) {
         <div className="min-w-0">
           <p className="text-sm font-medium">
             {p.name}{' '}
-            <span className={`rounded px-1.5 py-0.5 text-xs ${p.status === 'active' ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400' : 'bg-amber-500/15 text-amber-700 dark:text-amber-400'}`}>
+            <span className={`rounded px-1.5 py-0.5 text-xs ${p.status === 'active' ? 'bg-success/15 text-success' : 'bg-warning/15 text-warning'}`}>
               {p.status}
             </span>
           </p>
@@ -70,9 +70,9 @@ function PolicyRow({ p }: { p: Policy }) {
             {p.action === 'drop' ? 'Drop' : 'Archive'} partitions older than {p.keep_days} days (today: before {p.cutoff_today}), at most {p.max_partitions} per run
             {p.owner ? ` · runs as ${p.owner}` : ''}
           </p>
-          {p.paused_reason && <p className="text-xs text-amber-700 dark:text-amber-400">{p.paused_reason}</p>}
+          {p.paused_reason && <p className="text-xs text-warning">{p.paused_reason}</p>}
           {p.needs_approval && (
-            <p className="text-xs text-amber-700 dark:text-amber-400">
+            <p className="text-xs text-warning">
               Its definition needs {p.needs_approval === 'dual' ? 'two approvals' : 'an approval'} here before it runs. Once approved,
               activate it from{' '}
               <Link className="underline" to="/audit">
@@ -250,7 +250,7 @@ export function PolicyForm({ ep, refTable, blocked }: { ep: RetentionEndpoint; r
         </>
       )}
       {create.data && (
-        <p className="text-xs text-emerald-700 dark:text-emerald-400">
+        <p className="text-xs text-success">
           Saved. {create.data.due_now} partition{create.data.due_now === 1 ? ' is' : 's are'} due today
           {create.data.due_now > create.data.max_partitions ? ', more than the limit: the first run will pause it for review' : ''}.
         </p>

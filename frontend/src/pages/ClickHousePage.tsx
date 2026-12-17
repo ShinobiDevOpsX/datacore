@@ -39,7 +39,7 @@ export function ClickHousePage() {
   return (
     <div className="space-y-4">
       <div>
-        <h1 className="text-xl font-semibold">ClickHouse</h1>
+        <h1 className="text-xl font-semibold tracking-tight">ClickHouse</h1>
         <p className="text-sm text-muted-foreground">
           Browse databases and tables, watch queries, storage, memory, parts and merges, and manage users, grants and
           TTL. On production, changes go through approval (cancelling queries and previews don't).

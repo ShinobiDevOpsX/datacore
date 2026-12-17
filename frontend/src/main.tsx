@@ -34,7 +34,10 @@ import { MigrationsPage } from '@/pages/MigrationsPage'
 import { AuditPage } from '@/pages/AuditPage'
 import { MonitoringPage } from '@/pages/MonitoringPage'
 import { RetentionPage } from '@/pages/RetentionPage'
+import { initTheme } from '@/stores/theme'
 import './index.css'
+
+initTheme()
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: false } },

@@ -17,7 +17,7 @@ const list = (s: string) =>
 export function PasswordOnce({ user, password, onDone }: { user: string; password: string; onDone: () => void }) {
   const [copied, setCopied] = useState(false)
   return (
-    <div role="alert" className="space-y-2 rounded-md border border-amber-500/50 bg-amber-500/10 p-3 text-sm">
+    <div role="alert" className="space-y-2 rounded-md border border-warning/50 bg-warning/10 p-3 text-sm">
       <div className="flex items-center gap-2 font-medium">
         <KeyRound className="size-4" aria-hidden />
         New password for {user}

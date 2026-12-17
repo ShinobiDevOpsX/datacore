@@ -4,6 +4,16 @@ import * as monaco from 'monaco-editor/editor/editor.api'
 import 'monaco-editor/languages/definitions/sql/register'
 import 'monaco-editor/languages/definitions/pgsql/register'
 import EditorWorker from 'monaco-editor/editor/editor.worker?worker'
+import { type Theme, useThemeStore } from '@/stores/theme'
+
+// The editor background matches DataCore's card colour in each theme (D-129).
+monaco.editor.defineTheme('datacore-dark', {
+  base: 'vs-dark',
+  inherit: true,
+  rules: [],
+  colors: { 'editor.background': '#11151a', 'editorGutter.background': '#11151a' },
+})
+const monacoTheme = (t: Theme) => (t === 'dark' ? 'datacore-dark' : 'vs')
 
 declare global {
   interface Window {
@@ -32,11 +42,10 @@ export default function SqlEditor({
 
   useEffect(() => {
     if (!host.current) return
-    const dark = document.documentElement.classList.contains('dark')
     const ed = monaco.editor.create(host.current, {
       value,
       language,
-      theme: dark ? 'vs-dark' : 'vs',
+      theme: monacoTheme(useThemeStore.getState().theme),
       minimap: { enabled: false },
       automaticLayout: true,
       fontSize: 13,
@@ -54,6 +63,11 @@ export default function SqlEditor({
     }
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- the editor is created once; later value/language changes are applied by the effects below
   }, [])
+
+  const theme = useThemeStore((s) => s.theme)
+  useEffect(() => {
+    monaco.editor.setTheme(monacoTheme(theme))
+  }, [theme])
 
   useEffect(() => {
     const model = editor.current?.getModel()

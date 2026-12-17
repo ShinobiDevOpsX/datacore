@@ -184,7 +184,7 @@ export function EmployeeDetailPage() {
         <ArrowLeft className="size-4" aria-hidden /> Employees
       </Link>
       <div>
-        <h1 className="flex items-center gap-3 text-xl font-semibold">
+        <h1 className="flex items-center gap-3 text-xl font-semibold tracking-tight">
           {e.display_name} <StatusBadge status={e.status} locked={locked} />
         </h1>
         <p className="text-sm text-muted-foreground">

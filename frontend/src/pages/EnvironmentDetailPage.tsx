@@ -246,7 +246,7 @@ export function EnvironmentDetailPage() {
         ) : (
           <>
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h1 className="flex items-center gap-3 text-xl font-semibold">
+              <h1 className="flex items-center gap-3 text-xl font-semibold tracking-tight">
                 {e.name} <EnvBadges production={e.is_production} status={e.status} />
               </h1>
               {e.can_manage && (

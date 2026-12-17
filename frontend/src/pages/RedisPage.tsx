@@ -39,7 +39,7 @@ export function RedisPage() {
   return (
     <div className="space-y-4">
       <div>
-        <h1 className="text-xl font-semibold">Redis</h1>
+        <h1 className="text-xl font-semibold tracking-tight">Redis</h1>
         <p className="text-sm text-muted-foreground">
           Browse keys and their contents, server, memory, replication, persistence and ACL users, and watch clients and
           the slow log; edit single keys, TTLs and ACL users. Keys are listed with SCAN, a page at a time. On production,

@@ -567,7 +567,7 @@ export function ClickHouseEndpointPage() {
       </Link>
       {ep && (
         <div className="flex flex-wrap items-center gap-3">
-          <h1 className="text-xl font-semibold">
+          <h1 className="text-xl font-semibold tracking-tight">
             {ep.environment_name} / {ep.cluster_name} / {ep.name}
           </h1>
           <EnvBadges production={ep.is_production} status="active" />

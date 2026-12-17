@@ -11,7 +11,7 @@ export function MonitoringPage() {
   return (
     <div className="space-y-4">
       <div>
-        <h1 className="text-xl font-semibold">Monitoring</h1>
+        <h1 className="text-xl font-semibold tracking-tight">Monitoring</h1>
         <p className="text-sm text-muted-foreground">Health and key figures for the endpoints you can monitor, background jobs, and which services use which databases.</p>
       </div>
       <Tabs

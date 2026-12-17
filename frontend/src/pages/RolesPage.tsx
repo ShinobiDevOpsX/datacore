@@ -250,7 +250,7 @@ export function RolesPage() {
     <div className="space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-semibold">Roles</h1>
+          <h1 className="text-xl font-semibold tracking-tight">Roles</h1>
           <p className="text-sm text-muted-foreground">
             A role is a named set of permissions you grant to people on their employee page. Built-in roles can't be
             changed. A custom role can only contain permissions you hold yourself, and you can't change a role you

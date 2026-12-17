@@ -585,7 +585,7 @@ function PlanBuilder({ endpoints, onStarted }: { endpoints: TransferEndpoint[]; 
 const STATE_STYLE: Record<Transfer['state'], string> = {
   queued: 'text-muted-foreground',
   running: 'text-primary',
-  succeeded: 'text-emerald-600',
+  succeeded: 'text-success',
   failed: 'text-destructive',
   cancelled: 'text-muted-foreground',
 }
@@ -752,7 +752,7 @@ export function TransfersPage() {
   return (
     <div className="space-y-4">
       <div>
-        <h1 className="text-xl font-semibold">Data Transfers</h1>
+        <h1 className="text-xl font-semibold tracking-tight">Data Transfers</h1>
         <p className="text-sm text-muted-foreground">
           Copy tables or whole databases between PostgreSQL and ClickHouse databases, in either direction: schema, data or both, with row filters, masking and
           incremental runs, in resumable batches. Every transfer is previewed, audited and validated by row counts.

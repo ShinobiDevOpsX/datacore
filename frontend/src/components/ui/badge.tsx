@@ -2,12 +2,14 @@ import { cva, type VariantProps } from 'class-variance-authority'
 import type { HTMLAttributes } from 'react'
 import { cn } from '@/lib/utils'
 
-const badge = cva('inline-flex items-center rounded-md px-2 py-0.5 text-xs font-medium', {
+// A status badge always carries its label: colour is never the only signal.
+const badge = cva('inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium', {
   variants: {
     variant: {
-      ok: 'bg-success/15 text-success',
-      fail: 'bg-destructive/15 text-destructive',
-      muted: 'bg-muted text-muted-foreground',
+      ok: 'border-success/30 bg-success/10 text-success',
+      warn: 'border-warning/30 bg-warning/10 text-warning',
+      fail: 'border-destructive/30 bg-destructive/10 text-destructive',
+      muted: 'border-border bg-muted text-muted-foreground',
     },
   },
   defaultVariants: { variant: 'muted' },

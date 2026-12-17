@@ -48,6 +48,8 @@ Phases come from [SPEC.md §11](SPEC.md#11-development-roadmap). Security rules 
 | 16c | Policies editable in the UI | ✅ Accepted (D-122) |
 | 17a | Simple PostgreSQL users: Users tab, create with read-only/read-write/custom for one or all databases (future tables via default privileges), edit as a previewed diff, delete with ownership reassignment (D-123) | ✅ Accepted (D-124) |
 | 17b | Simple ClickHouse users: same Users tab, read-only/read-write/custom on one or all databases (`db.*`, future tables included), edit as a previewed diff, delete with typed confirmation (D-125) | ✅ Accepted (D-126) |
+| 18a | Dark theme and visual refresh: dark default with light/system switch, grouped sidebar, ⌘K jump list, refreshed cards, tables, badges, buttons, inputs and tabs, charts and SQL editor follow the theme (D-129) | ✅ Accepted (D-130) |
+| 18b | Overview dashboard | ⏳ After 18a |
 
 ## Phase 0 completion checklist
 - [x] Repository inspected (it was empty apart from the project brief)
@@ -836,3 +838,16 @@ docker compose -f deployment/compose.yaml up -d --build --wait
 
 - Redis ACL users list returns `protected` per user (default user, the endpoint's own logins, administrative rules), from the same `redis_admin.protected_reason` the change guard uses; the page shows "Protected" instead of the change buttons. Tests: `tests/unit/test_redis_protected.py`, `test_redis_explorer.py` assertions. Backend suite 302 passed; frontend lint and build pass; checked on staging.
 - Staging: Redpanda NetBird listener on 29092 (staging-kafka endpoint moved to it); Kafka and Redis endpoints reuse their read login as management login (staging only).
+
+## Phase 18a (2026-12-17, D-129)
+
+Checklist:
+- [x] Theme tokens in `index.css`: dark default, `.light` set, new `sidebar`, `accent`, `warning` tokens; bare `border` uses the border token.
+- [x] `stores/theme.ts`: Dark / Light / System, saved in the browser, follows the OS in System; applied from `main.tsx` before render (CSP stays strict: no inline script).
+- [x] Shell: sidebar grouped (Engines, Operate, Administration), header search button, theme switch, compact header on narrow screens.
+- [x] ⌘K / Ctrl+K jump list (`layouts/CommandPalette.tsx`): permitted pages plus endpoints the server lists for the user; navigation only.
+- [x] Cards, badges (new `warn` variant, label always shown), buttons, inputs, tabs and the shared table restyled; page headings unified.
+- [x] 27 hardcoded amber/emerald pairs replaced with `text-warning` / `text-success`.
+- [x] Trend chart axes/grid and Monaco follow the theme live; all text colours ≥ 4.5:1 contrast in both themes, chart lines ≥ 4:1.
+
+Tests: frontend lint and build pass (no backend change). Browser check on staging data: dark and light, Environments, Kafka, SQL workspace, Monitoring with trend chart, ⌘K search and Enter navigation, narrow and 1400 px widths.

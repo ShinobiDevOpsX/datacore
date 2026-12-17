@@ -39,7 +39,7 @@ function Results({ result }: { result: QueryResult }) {
           {result.duration_ms.toLocaleString()} ms
         </span>
       </div>
-      {result.truncated && <p className="text-xs text-amber-600 dark:text-amber-400">{result.truncated_reason}</p>}
+      {result.truncated && <p className="text-xs text-warning">{result.truncated_reason}</p>}
       {result.columns.length === 0 ? (
         <p className="text-sm text-muted-foreground">{result.statement ? 'Done.' : 'The statement returned no columns.'}</p>
       ) : (
@@ -239,7 +239,7 @@ export function SqlWorkspacePage() {
   return (
     <div className="space-y-4">
       <div>
-        <h1 className="text-xl font-semibold">SQL Workspace</h1>
+        <h1 className="text-xl font-semibold tracking-tight">SQL Workspace</h1>
         <p className="text-sm text-muted-foreground">
           Read-only queries on PostgreSQL and ClickHouse: one statement per run, with row and time limits. Every query is
           audited with its text; results are never stored.

@@ -18,7 +18,7 @@ export function AuditPage() {
   return (
     <div className="space-y-4">
       <div>
-        <h1 className="text-xl font-semibold">Audit & Approvals</h1>
+        <h1 className="text-xl font-semibold tracking-tight">Audit & Approvals</h1>
         <p className="text-sm text-muted-foreground">
           Approval requests for sensitive operations, the policies that decide which need approval, and the full audit trail.
         </p>
