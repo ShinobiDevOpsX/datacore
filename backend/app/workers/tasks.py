@@ -390,11 +390,14 @@ class EngineChangeTask(DataCoreTask):
         from app.modules.access.authz import authorize
 
         assert isinstance(payload, PostgresChangePayload)
-        permission = _admin(self.engine).PERMISSION.get(payload.op)
+        admin = _admin(self.engine)
+        permission = admin.PERMISSION.get(payload.op)
         if permission is None:
             raise PermissionError("unknown change")
         actor = payload.actor()
-        authorize(actor, permission, self.scope_for(payload), self.load_grants(actor))
+        grants = self.load_grants(actor)
+        for perm in (permission, *getattr(admin, "ALSO_NEEDS", {}).get(payload.op, ())):
+            authorize(actor, perm, self.scope_for(payload), grants)
 
     def run(self, *args: Any, **kwargs: Any) -> Any:
         from app.adapters.base import ProbeError

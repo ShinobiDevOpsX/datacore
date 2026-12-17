@@ -16,6 +16,7 @@ from app.modules.access.authz import Actor, PermissionDenied
 from app.modules.environments import service as envs
 
 RPC_TIMEOUT = 20.0
+SLOW_RPC_TIMEOUT = 90.0  # changes that visit every database of an endpoint
 
 
 def refused(message: str) -> HTTPException:
@@ -180,6 +181,8 @@ async def run_change(
     try:
         admin.validate(op, params)
         ep = await envs.endpoint_for(db, actor, endpoint_id, engine=engine, permission=permission)
+        for extra in getattr(admin, "ALSO_NEEDS", {}).get(op, ()):
+            await envs.endpoint_for(db, actor, endpoint_id, engine=engine, permission=extra)
     except ProbeError as exc:
         raise refused(exc.message) from None
     except envs.NotFound as exc:
@@ -202,4 +205,5 @@ async def run_change(
             return gate
         if gate is not None:
             payload["approval_id"] = str(gate)
-    return await ask_worker(settings, task, payload, permission)
+    wait = SLOW_RPC_TIMEOUT if op in getattr(admin, "SLOW_OPS", ()) else RPC_TIMEOUT
+    return await ask_worker(settings, task, payload, permission, wait)

@@ -9,7 +9,10 @@ Safety rules, enforced here regardless of who asks:
 - It never touches the endpoint's own logins.
 - Passwords are generated here, sent as a SCRAM verifier (the plain text never reaches the
   server's statement log) and returned once to the caller. They are never stored or logged.
-- No CASCADE: a REVOKE that other grants depend on fails instead of spreading."""
+- No CASCADE: a REVOKE that other grants depend on fails instead of spreading.
+
+Simple user management (Phase 17a: access levels, all databases, edit, delete) lives in
+postgres_users and is registered at the end of this module."""
 
 from __future__ import annotations
 
@@ -234,6 +237,8 @@ def apply(t: Target, op: str, raw: dict[str, Any], protected: set[str]) -> dict[
     """Runs one change in a single transaction. Returns a result for the caller; a
     `password` key, when present, must be shown once and never stored."""
     p = validate(op, raw)
+    if op in users.PARAMS:  # Phase 17a: plans across databases, own connections
+        return users.apply(t, op, p, protected)
     database = p.database if isinstance(p, PrivilegeChange) else None
     with connect(t, database, read_only=False) as conn:
         guard = _Guard(conn, protected)
@@ -337,3 +342,18 @@ def audit_detail(op: str, raw: dict[str, Any]) -> dict[str, Any]:
     except ProbeError:
         return {"op": op}
     return {"op": op, **p.model_dump(by_alias=True)}
+
+
+# ---------------------------------------------------------------- Phase 17a simple users
+from app.adapters import postgres_users as users  # noqa: E402  (it imports the names above)
+
+PARAMS.update(users.PARAMS)
+PERMISSION.update(users.PERMISSION)
+# Extra permissions an op needs besides PERMISSION, checked by the API and the worker.
+ALSO_NEEDS: dict[str, tuple[str, ...]] = dict(users.ALSO_NEEDS)
+# Reads and previews change nothing: allowed everywhere, not audited.
+ALLOWED_ON_PRODUCTION = ALLOWED_ON_PRODUCTION | users.READS
+UNAUDITED = UNAUDITED | users.READS
+NEEDS_MANAGE_LOGIN = NEEDS_MANAGE_LOGIN | users.NEEDS_MANAGE_LOGIN
+# These connect to every database in scope: the API waits longer for them.
+SLOW_OPS = frozenset(users.PARAMS)

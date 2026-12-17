@@ -1,6 +1,6 @@
 # DataCore — Build Status
 
-_Last updated: 2026-12-14_
+_Last updated: 2026-12-17_
 
 Phases come from [SPEC.md §11](SPEC.md#11-development-roadmap). Security rules in [SEC.md](SEC.md) are mandatory in every phase. A phase needs tests, documentation, the SEC.md §12 checklist and owner acceptance before the next one starts.
 
@@ -46,6 +46,8 @@ Phases come from [SPEC.md §11](SPEC.md#11-development-roadmap). Security rules 
 | 16a | Settings page (view only) and integration tests | ✅ Accepted (D-118) |
 | 16b | Custom roles | ✅ Accepted (D-120) |
 | 16c | Policies editable in the UI | ✅ Accepted (D-122) |
+| 17a | Simple PostgreSQL users: Users tab, create with read-only/read-write/custom for one or all databases (future tables via default privileges), edit as a previewed diff, delete with ownership reassignment (D-123) | ✅ Accepted (D-124) |
+| 17b | Simple ClickHouse users, same UI pattern | ⏸ After 17a |
 
 ## Phase 0 completion checklist
 - [x] Repository inspected (it was empty apart from the project brief)
@@ -680,6 +682,22 @@ Phases come from [SPEC.md §11](SPEC.md#11-development-roadmap). Security rules 
 | Frontend type-check, build, lint | ✅ |
 | Full suite (`ci.sh test`, allowlist forced empty, KI-129) | 268 backend tests passed; frontend OK; dev E2E and production smoke passed. gitleaks: 3 values, all in the git-ignored `deployment/secrets/dev-secrets.json` (KI-129). Trivy flagged DS-0002 only in other sessions' worktrees under `.claude/worktrees/` (KI-133); with those skipped, Trivy (filesystem and images) and SBOMs passed |
 | Browser, fresh demo stack (port 18080), two admins | Change and Reset of the lockout threshold ("Changed here" shown); two-factor Request change created an organization-wide request, listed to the second admin as "Whole organization" and approved; Apply now set two-factor to No; six audit events (two policy changes; request, approve, use; the two-factor change) |
+
+## Phase 17a checklist
+- [x] `postgres_users.py`: per-database facts (ACLs, owners, default ACLs), access summary per user and database, plan builder (GRANT/REVOKE diff, ALTER DEFAULT PRIVILEGES, owner rights kept), fingerprint, apply per database with re-check
+- [x] Ops `users_overview`, `access_preview`, `create_user_with_access`, `set_user_access`, `drop_user_preview`, `drop_user` on the existing change route; previews allowed everywhere and not audited; changes audited with before (access per database) and after (statements)
+- [x] Delete: typed name, owned objects listed, REASSIGN OWNED to a picked role then DROP OWNED in every database with objects or privileges, then DROP ROLE; refused when it owns objects and no role is picked, or has some in databases DataCore can't reach
+- [x] Safety: protected roles (own logins, `postgres`, `pg_*`, superusers, administrative roles) refused by the worker; identifiers only via `sql.Identifier`; approvals bound to the exact statements; create and delete need both role and privilege management (API and worker)
+- [x] Users tab: list with login state and access per database, Create user (name, level radio, custom checkboxes, database dropdown with "All databases" and its note), Edit access (pre-filled, preview, apply), Delete (reassign dropdown, typed confirmation); generated password shown once
+
+## Phase 17a test results (2026-12-17)
+| Check | Result |
+|---|---|
+| `tests/unit/test_postgres_users.py` | 17 passed: read-only plan from nothing (database, schemas, `ON ALL`, default privileges per creator), nothing to do when the state matches and summary says read-only, upgrade only adds, "no access" only revokes, partial grants completed and summarised as custom, owner rights kept (note instead of REVOKE ON ALL), unsettable creator becomes a note, user-owned objects skipped, hostile names quoted, bad specs refused, typed confirmation and fingerprint required, fingerprint binds the statements, permissions, approval kinds, previews unaudited |
+| `tests/integration/test_postgres_users.py` (PostgreSQL 14 and 17) | 3 passed: read-only user on one database (login works, SELECT yes, INSERT no, other database no, a table created later readable, re-plan empty, overview level), stale fingerprint refused, edit to read-write (only GRANTs) and back (only REVOKEs), custom; all databases incl. a new schema and table created later; delete with typed confirmation; delete refused while it owns a table (other users' default privileges for it are not counted), unknown heir refused, REASSIGN to a picked role then drop (table kept, new owner); audit has before/after and no password. Protected roles (own login, `postgres`, superuser, `pg_monitor`) refused for plan and delete; reserved and existing names refused for create; Viewer sees the list but can't plan; role management without privilege management can't create or delete (API and worker); production previews work and changes need approval (409, and the worker refuses without one); a wrong fingerprint is refused by the worker and nothing is dropped |
+| Frontend type-check, build, lint | ✅ oxlint 0 warnings |
+| Browser, throwaway stack (project `dc17a-demo`, port 18180, disposable PostgreSQL 17 target) | Users tab lists users with login state and access per database (superuser shown as such, DataCore's login protected); Create user `bi_reader`, read-only, All databases: 33-statement preview, password shown once, user logs in and reads, a table created later is readable, INSERT refused; Edit to read-write on one database previews only 7 GRANTs; Delete of a user owning a table lists it, refuses without an heir, reassigns to the picked role (table kept, owner changed), role gone; audit shows before/after, password absent from audit and logs. Found and fixed: default-privilege entries counted as owned objects; superusers shown as "Custom" |
+| Full suite (`ci.sh test`, own project `datacore-17a` and ports, `DATACORE_ENDPOINT_ALLOWED_NETWORKS='[]'`) | Rebased on 16b (16daae2): 284 backend tests passed; ruff, mypy, alembic check clean; frontend OK; dev stack acceptance and engine E2E OK; production smoke passed (45 ok); gitleaks no leaks; Trivy and SBOM "Scans passed"; "All checks passed" |
 
 ## Phase 16b checklist
 - [x] `role.manage` permission (Admin) and `role.archived_at`, migration 0028
