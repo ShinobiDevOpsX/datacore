@@ -14,6 +14,7 @@ import {
   UserActions,
 } from '@/features/clickhouse/Changes'
 import { ChangesBlocked } from '@/features/postgres/Changes'
+import { UsersTab } from '@/features/clickhouse/Users'
 import { EnvBadges } from '@/features/environments/badges'
 import { formatBytes, type Row } from '@/features/postgres/api'
 import { type Column, DataTable, QueryState } from '@/features/postgres/DataTable'
@@ -528,7 +529,7 @@ function MemoryAndMerges({ id }: { id: string }) {
 
 // ------------------------------------------------------------------ page
 
-type Tab = 'explorer' | 'access' | 'queries' | 'storage' | 'memory'
+type Tab = 'explorer' | 'users' | 'access' | 'queries' | 'storage' | 'memory'
 
 export function ClickHouseEndpointPage() {
   const { id = '' } = useParams()
@@ -551,6 +552,7 @@ export function ClickHouseEndpointPage() {
 
   const tabs: [Tab, string][] = [
     ['explorer', 'Explorer'],
+    ['users', 'Users'],
     ['access', 'Users & grants'],
     ...(canMonitor ? ([['queries', 'Queries']] as [Tab, string][]) : []),
     ['storage', 'Storage'],
@@ -577,6 +579,7 @@ export function ClickHouseEndpointPage() {
       )}
       <Tabs<Tab> tabs={tabs} value={tab} onChange={setTab} />
       {tab === 'explorer' && ep && <Explorer ep={ep} />}
+      {tab === 'users' && ep && <UsersTab ep={ep} />}
       {tab === 'access' && ep && <Access ep={ep} />}
       {tab === 'queries' && canMonitor && ep && <Queries ep={ep} />}
       {tab === 'storage' && <Storage id={id} />}

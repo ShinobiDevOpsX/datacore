@@ -47,7 +47,7 @@ Phases come from [SPEC.md §11](SPEC.md#11-development-roadmap). Security rules 
 | 16b | Custom roles | ✅ Accepted (D-120) |
 | 16c | Policies editable in the UI | ✅ Accepted (D-122) |
 | 17a | Simple PostgreSQL users: Users tab, create with read-only/read-write/custom for one or all databases (future tables via default privileges), edit as a previewed diff, delete with ownership reassignment (D-123) | ✅ Accepted (D-124) |
-| 17b | Simple ClickHouse users, same UI pattern | ⏸ After 17a |
+| 17b | Simple ClickHouse users: same Users tab, read-only/read-write/custom on one or all databases (`db.*`, future tables included), edit as a previewed diff, delete with typed confirmation (D-125) | ✅ Accepted (D-126) |
 
 ## Phase 0 completion checklist
 - [x] Repository inspected (it was empty apart from the project brief)
@@ -666,6 +666,22 @@ Phases come from [SPEC.md §11](SPEC.md#11-development-roadmap). Security rules 
 | `prod-smoke.sh` (step 4) | 25/25: Traefik healthy and serving HTTPS on the bind address only; HTTP → HTTPS redirect; HSTS and CSP; TLS 1.1 and older refused; only Traefik publishes ports, no Docker socket mounted; the API records the client address Traefik saw, never a forged X-Forwarded-For; all 14a checks still pass |
 | `check-endpoints` (integration) | healthy endpoint → network ok, healthy, audited as `endpoint.test` by system; closed port → unreachable, skipped; off-allowlist host → not allowed; CLI exits 1 while anything is unhealthy and prints no password |
 | Not testable locally | Let's Encrypt issuance via Cloudflare (needs the real domain and token); TLS to real engines (none use TLS yet, KI-011/KI-032) |
+
+## Phase 17b checklist
+- [x] `clickhouse_users.py`: users, roles, grants and the privilege tree from system tables; access summary per user and database (full, partial, other); plan builder (GRANT/REVOKE diff on `db.*`), fingerprint, apply with re-check
+- [x] Same six ops as 17a on the ClickHouse change route; previews allowed everywhere and not audited; changes audited with before and the statements
+- [x] Delete: typed name, grants listed, DROP USER
+- [x] Safety: own logins, `default`, config-file users and administrative users (direct or via role) refused by the worker; identifiers quoted, privileges from a fixed list; never `*.*`; approvals bound to the exact statements
+- [x] Users tab on ClickHouse endpoints: list with login state and access per database, Create user, Edit access, Delete; password shown once
+
+## Phase 17b test results (2026-12-17)
+| Check | Result |
+|---|---|
+| `tests/unit/test_clickhouse_users.py` | 9 passed: registration, permissions, approval kinds and unaudited previews; request validation (custom-only privileges, fixed list, typed confirmation, fingerprint); summary levels incl. the ALTER group; partial (table grants, table revokes of `*.*`, database revokes of `*.*`); create plan for all databases; diff-only edits; notes for `*.*`, roles and other privileges; hostile database names quoted; protected users; fingerprint binds the statements |
+| `tests/integration/test_clickhouse_users.py` (ClickHouse 26.5) | 2 passed: create read-only on all databases (password works, SELECT yes, INSERT no, a table created later readable), wrong or stale fingerprint refused (a database created after the preview), edit to read-write adds only the missing GRANT, custom and no-access diffs, hand-made table grants, ALTER group and `*.*` with a table revoke read correctly and fixed by one GRANT, `*.*` revoke note, delete with typed confirmation (login gone), audit with before and without the password; protected users (own login, admin via role) refused, reserved names, roles and bad names refused for create, production changes need approval (409), a `clickhouse.read`-only user lists but can't plan. Existing `test_clickhouse_admin.py` still passes |
+| Frontend build, lint | ✅ oxlint 0 warnings |
+| Browser, throwaway stack (project `dc17b-demo`, port 18180, disposable ClickHouse 26.5) | Users tab lists users with login state and access per database (`legacy_etl`: `analytics: Custom*` for a table grant, `sales: Custom`); DataCore's login and a user that is admin through a role are protected. Create `bi_reader`, read-only, All databases: 4-statement preview, password shown once, user logs in and reads, INSERT refused, a table created later is readable, ClickHouse stores only the hash. Edit to read-write on `sales`: form pre-filled, preview shows one GRANT, other databases unchanged. Delete `legacy_etl`: grants listed, DROP USER only, button disabled until the full name is typed, user gone. Audit has create/edit/delete with before and statements, previews not audited; password absent from audit, container logs and ClickHouse's query log |
+| Full suite (`ci.sh test`, own project `datacore-17b` and ports, `DATACORE_ENDPOINT_ALLOWED_NETWORKS='[]'`) | On main 73ccec6: 295 backend tests passed; ruff, mypy, alembic check clean; frontend OK; dev stack acceptance and engine E2E OK; production smoke passed; gitleaks no leaks; Trivy and SBOM "Scans passed"; "All checks passed" |
 
 ## Phase 16c checklist
 - [x] `policy_setting` overrides and `settings.manage` (Admin), migration 0029; applied on every request and in the SQL history purge
