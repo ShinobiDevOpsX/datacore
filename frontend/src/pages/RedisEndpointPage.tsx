@@ -21,8 +21,6 @@ import {
   useRedisValue,
 } from '@/features/redis/api'
 import {
-  AclUserActions,
-  CreateAclUser,
   KeyActions,
   KillClient,
   NewKey,
@@ -30,6 +28,7 @@ import {
   ValueEditor,
 } from '@/features/redis/Changes'
 import { ChangesBlocked } from '@/features/postgres/Changes'
+import { UsersTab } from '@/features/redis/Users'
 
 const num = (v: unknown) => (typeof v === 'number' ? v : 0)
 const select = 'w-full rounded-md border border-border bg-card px-3 py-2 text-sm'
@@ -398,59 +397,6 @@ function Replication({ id }: { id: string }) {
   )
 }
 
-function AclUsers({ ep }: { ep: RedisEndpoint }) {
-  const id = ep.id
-  const users = useRedis(id, 'acl_users')
-  const canManage = ep.permissions.includes('redis.acl.manage')
-  const mayChange = canManage && !ep.changes_blocked
-  const list = (key: string) => (r: Row) => (Array.isArray(r[key]) ? (r[key] as unknown[]).map(redisText).join(' ') : redisText(r[key]))
-  return (
-    <div className="space-y-4">
-    {canManage && ep.changes_blocked && <ChangesBlocked reason={ep.changes_blocked} />}
-    {mayChange && <CreateAclUser endpointId={id} />}
-    <Card className="space-y-2">
-      <CardTitle>ACL users</CardTitle>
-      <QueryState query={users}>
-        <DataTable
-          rows={users.data?.rows}
-          rowKey={(r) => redisText(r.name)}
-          columns={[
-            { key: 'name', label: 'User', className: 'font-mono' },
-            { key: 'flags', label: 'Flags', render: list('flags') },
-            { key: 'categories', label: 'Categories', render: list('categories') },
-            { key: 'commands', label: 'Commands', render: list('commands') },
-            { key: 'keys', label: 'Keys', render: list('keys') },
-            { key: 'channels', label: 'Channels', render: list('channels') },
-            ...(mayChange ? [{ key: 'actions', label: '', render: (r: Row) =>
-                      r.protected ? (
-                        <span className="text-xs text-muted-foreground" title={`Not changed from DataCore: ${String(r.protected)}`}>
-                          Protected
-                        </span>
-                      ) : r.needs_safer_rules ? (
-                        <span className="inline-flex flex-wrap items-center gap-2">
-                          <span
-                            className="text-xs text-warning"
-                            title="Made before DataCore removed administrative and dangerous commands from categories. Edit its rules and save them again; until then its password can't be changed and it can't be enabled."
-                          >
-                            Re-save rules
-                          </span>
-                          <AclUserActions endpointId={id} row={r} />
-                        </span>
-                      ) : (
-                        <AclUserActions endpointId={id} row={r} />
-                      ),
-                  },
-                ]
-              : []),
-          ]}
-        />
-      </QueryState>
-      <p className="text-xs text-muted-foreground">Password hashes are never shown.</p>
-    </Card>
-    </div>
-  )
-}
-
 function Clients({ ep }: { ep: RedisEndpoint }) {
   const id = ep.id
   const canKill = ep.permissions.includes('redis.client.kill')
@@ -543,7 +489,7 @@ export function RedisEndpointPage() {
     ['keys', 'Keys'],
     ['server', 'Server & memory'],
     ['replication', 'Replication & persistence'],
-    ...(row?.acl_supported === false ? [] : ([['acl', 'ACL users']] as [Tab, string][])),
+    ...(row?.acl_supported === false ? [] : ([['acl', 'Users']] as [Tab, string][])),
     ...(canMonitor ? ([['clients', 'Clients & slow log']] as [Tab, string][]) : []),
   ]
 
@@ -570,7 +516,7 @@ export function RedisEndpointPage() {
       {tab === 'keys' && ep && <Keys ep={ep} databases={databases} />}
       {tab === 'server' && <Server id={id} server={server} />}
       {tab === 'replication' && <Replication id={id} />}
-      {tab === 'acl' && ep && <AclUsers ep={ep} />}
+      {tab === 'acl' && ep && <UsersTab ep={ep} />}
       {tab === 'clients' && canMonitor && ep && <Clients ep={ep} />}
     </div>
   )

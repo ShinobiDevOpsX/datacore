@@ -30,10 +30,12 @@ KIND_BY_OP: dict[str, dict[str, str]] = {
     },
     "redis": {
         "acl_create_user": _ACCESS, "acl_set_rules": _ACCESS, "acl_set_enabled": _ACCESS,
-        "acl_rotate_password": _CREDENTIAL,
+        "acl_delete_user": _ACCESS, "acl_rotate_password": _CREDENTIAL,
     },
     "kafka": {
         "create_acl": _ACCESS, "delete_acl": _ACCESS, "delete_topic": "kafka_topic_delete",
+        "create_user": _ACCESS, "grant_user_access": _ACCESS, "delete_user": _ACCESS,
+        "rotate_user_password": _CREDENTIAL,
     },
 }  # fmt: skip
 # Kafka topic settings that decide how long data is kept.

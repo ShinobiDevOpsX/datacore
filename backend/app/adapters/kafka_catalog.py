@@ -125,20 +125,33 @@ def _name(v: Any) -> Any:
 # ------------------------------------------------------------------ Redpanda Admin API
 
 
-def admin_api(t: Target, path: str) -> Any:
-    """GET from Redpanda's Admin API (same host, allowlisted with the endpoint)."""
+class AdminApiError(Exception):
+    def __init__(self, status: int | None, message: str) -> None:
+        super().__init__(message)
+        self.status, self.message = status, message
+
+
+def admin_request(t: Target, method: str, path: str, body: dict[str, Any] | None = None) -> Any:
+    """One call to Redpanda's Admin API on the endpoint's admin port (same allowlisted
+    host as the Kafka listener), authenticated with the endpoint's login. Raises
+    AdminApiError; the message never carries the login's password."""
+    import ssl
+
     if not t.admin_port:
-        return None
+        raise AdminApiError(None, "no admin port")
     scheme = "https" if t.tls else "http"
     host = t.host if t.verify else t.address
     if ":" in host:
         host = f"[{host}]"
-    req = urllib.request.Request(f"{scheme}://{host}:{t.admin_port}{path}")  # noqa: S310
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(  # noqa: S310
+        f"{scheme}://{host}:{t.admin_port}{path}", data=data, method=method
+    )
+    if data is not None:
+        req.add_header("Content-Type", "application/json")
     if t.username and t.password:
         token = base64.b64encode(f"{t.username}:{t.password}".encode()).decode()
         req.add_header("Authorization", f"Basic {token}")
-    import ssl
-
     ctx = ssl.create_default_context()
     if t.tls and not t.verify:
         ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE
@@ -146,8 +159,28 @@ def admin_api(t: Target, path: str) -> Any:
         with urllib.request.urlopen(  # noqa: S310
             req, timeout=t.timeout, context=ctx if t.tls else None
         ) as resp:
-            return json.loads(resp.read())
-    except (urllib.error.URLError, OSError, ValueError):
+            raw = resp.read()
+    except urllib.error.HTTPError as exc:
+        try:
+            detail = json.loads(exc.read() or b"{}").get("message") or exc.reason
+        except (ValueError, AttributeError, OSError):
+            detail = exc.reason
+        raise AdminApiError(exc.code, scrub(str(detail)[:300], t.password)) from None
+    except (urllib.error.URLError, OSError) as exc:
+        raise AdminApiError(
+            None, scrub(f"admin API unreachable: {exc}"[:300], t.password)
+        ) from None
+    try:
+        return json.loads(raw) if raw else None
+    except ValueError:
+        return None
+
+
+def admin_api(t: Target, path: str) -> Any:
+    """GET from Redpanda's Admin API, or None when it isn't set up or can't answer."""
+    try:
+        return admin_request(t, "GET", path)
+    except AdminApiError:
         return None
 
 
@@ -439,6 +472,126 @@ def _acls(c: Conn, p: dict[str, Any]) -> dict[str, Any]:
     return {"rows": rows, "enabled": True, "truncated": len(bindings) > TOPIC_LIMIT}
 
 
+# ------------------------------------------------------------------ SCRAM users (19b)
+
+MECHANISMS = ("SCRAM-SHA-256", "SCRAM-SHA-512")
+NO_ADMIN_PORT = (
+    "Redpanda keeps its users in its admin API: set this endpoint's admin API port"
+    " (usually 9644) to manage them."
+)
+
+
+def _admin_refused(e: AdminApiError, doing: str) -> ProbeError:
+    if e.status in (401, 403):
+        return ProbeError(f"This endpoint's login may not {doing} (Redpanda admin API).")
+    return ProbeError(f"Redpanda's admin API refused: {e.message}")
+
+
+def scram_users(c: Conn) -> dict[str, list[str]]:
+    """User name to SCRAM mechanisms. Kafka: DescribeUserScramCredentials (KIP-554);
+    Redpanda: its admin API (it doesn't support KIP-554), which doesn't say the mechanism."""
+    from confluent_kafka import KafkaException
+
+    if c.t.engine == "redpanda":
+        if not c.t.admin_port:
+            raise ProbeError(NO_ADMIN_PORT)
+        try:
+            names = admin_request(c.t, "GET", "/v1/security/users")
+        except AdminApiError as e:
+            raise _admin_refused(e, "list users") from None
+        return {str(n): [] for n in names or [] if isinstance(n, str)}
+    try:
+        found = c.wait(c.admin.describe_user_scram_credentials())
+    except KafkaException as exc:
+        if "AUTHORIZATION" in str(exc).upper():
+            raise ProbeError("This endpoint's login may not list users.") from None
+        raise
+    return {
+        str(u): sorted(str(_name(i.mechanism)).replace("_", "-") for i in d.scram_credential_infos)
+        for u, d in (found or {}).items()
+    }
+
+
+def _reported_superusers(c: Conn) -> set[str] | None:
+    if c.t.engine == "redpanda":
+        cfg = admin_api(c.t, "/v1/cluster_config")
+        names = cfg.get("superusers") if isinstance(cfg, dict) else None
+        return {str(n) for n in names} if isinstance(names, list) else None
+    ka = kadmin()
+    try:
+        broker = next(iter(c.md.brokers))
+        res = ka.ConfigResource(ka.ResourceType.BROKER, str(broker))
+        entries = c.wait(c.admin.describe_configs([res])[res])
+    except Exception:  # unknown is fine: callers treat None as unknown
+        return None
+    entry = entries.get("super.users")
+    if entry is None or entry.value is None or entry.is_sensitive:
+        return None  # Kafka hides settings it doesn't define itself, super.users included
+    return {
+        x.strip().removeprefix("User:")
+        for x in entry.value.split(";")
+        if x.strip().startswith("User:")
+    }
+
+
+def superusers(c: Conn) -> set[str] | None:
+    """The superusers the cluster reports (Redpanda) plus those an Admin listed on the
+    endpoint (D-143). None when neither is known: Apache Kafka hides `super.users`."""
+    listed = set(c.t.superusers) if c.t.superusers is not None else None
+    reported = _reported_superusers(c)
+    if listed is None and reported is None:
+        return None
+    return (listed or set()) | (reported or set())
+
+
+def protected_user(name: str, logins: set[str], supers: set[str] | None) -> str | None:
+    if name in logins:
+        return "DataCore's own login"
+    if supers and name in supers:
+        return "a superuser"
+    return None
+
+
+def _users(c: Conn, p: dict[str, Any]) -> dict[str, Any]:
+    logins = {x for x in p.pop("_logins", ()) if x}
+    users = scram_users(c)
+    supers = superusers(c)
+    acls = _acls(c, {})
+    by_user: dict[str, list[dict[str, Any]]] = {}
+    for r in acls["rows"]:
+        if str(r["principal"]).startswith("User:"):
+            by_user.setdefault(str(r["principal"])[5:], []).append(
+                {
+                    k: r[k]
+                    for k in (
+                        "permission",
+                        "operation",
+                        "resource_type",
+                        "resource",
+                        "pattern",
+                        "host",
+                    )
+                }
+            )
+    names = sorted(set(users) | {n for n in by_user if n != "*"})
+    rows = [
+        {
+            "name": n,
+            "login": n in users,
+            "mechanisms": users.get(n, []),
+            "protected": protected_user(n, logins, supers),
+            "acls": by_user.get(n, []),
+        }
+        for n in names[:TOPIC_LIMIT]
+    ]
+    return {
+        "rows": rows,
+        "truncated": len(names) > TOPIC_LIMIT,
+        "acls_enabled": acls["enabled"],
+        "superusers_known": supers is not None,
+    }
+
+
 OPS: dict[str, Op] = {
     "cluster": Op(_cluster, "kafka.read"),
     "topics": Op(_topics, "kafka.read", optional={"internal": "0"}),
@@ -447,6 +600,7 @@ OPS: dict[str, Op] = {
     "group": Op(_group, "kafka.read", params=("group",)),
     "acls": Op(_acls, "kafka.read"),
     "retention": Op(_retention, "kafka.read"),
+    "users": Op(_users, "kafka.read"),
 }
 
 
@@ -466,13 +620,17 @@ def check_params(op: Op, params: dict[str, str]) -> dict[str, Any]:
     return out
 
 
-def run(t: Target, name: str, params: dict[str, str]) -> dict[str, Any]:
+def run(
+    t: Target, name: str, params: dict[str, str], logins: tuple[str | None, ...] = ()
+) -> dict[str, Any]:
     from confluent_kafka import KafkaException
 
     op = OPS.get(name)
     if op is None:
         raise ProbeError("Unknown operation.")
     p = check_params(op, params)
+    if name == "users":
+        p["_logins"] = logins
     try:
         with connect(t) as c:
             result = op.fn(c, p)

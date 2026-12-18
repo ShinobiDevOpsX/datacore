@@ -92,6 +92,7 @@ def build_target(
         password=password,
         database=e.database,
         admin_port=e.admin_port,
+        superusers=tuple(e.superusers) if e.superusers is not None else None,
         sasl_mechanism=e.sasl_mechanism,
         allowed_networks=tuple(settings.endpoint_allowed_networks),
     )

@@ -748,6 +748,7 @@ _ENDPOINT_FIELDS = (
     "manage_username",
     "manage_secret_ref",
     "admin_port",
+    "superusers",
     "sasl_mechanism",
     "changes_allowed",
     "status",
@@ -755,6 +756,24 @@ _ENDPOINT_FIELDS = (
 
 
 MANAGE_LOGIN_ENGINES = ("postgresql", "clickhouse", "redis", "kafka", "redpanda")
+
+
+SUPERUSER_NAME = re.compile(r"^[A-Za-z0-9._@=-]{1,128}$")
+
+
+def _superusers(value: Any) -> list[str] | None:
+    """Names only (no `User:` prefix), deduplicated and sorted; [] means "none"."""
+    if value is None:
+        return None
+    if not isinstance(value, list) or len(value) > 100:
+        raise Refused("Superusers must be a list of at most 100 user names.")
+    names = set()
+    for v in value:
+        name = str(v).strip().removeprefix("User:") if isinstance(v, str) else ""
+        if not SUPERUSER_NAME.fullmatch(name):
+            raise Refused("Superuser names may use letters, digits and . _ @ = - only.")
+        names.add(name)
+    return sorted(names)
 
 
 def _clean_endpoint(engine: str, changes: dict[str, Any]) -> dict[str, Any]:
@@ -788,6 +807,10 @@ def _clean_endpoint(engine: str, changes: dict[str, Any]) -> dict[str, Any]:
             if value is not None and engine != "redpanda":
                 raise Refused("An Admin API port applies to Redpanda only.")
             clean[key] = _port(value, "Admin API port")
+        elif key == "superusers":
+            if value is not None and engine not in ("kafka", "redpanda"):
+                raise Refused("A superusers list applies to Kafka and Redpanda only.")
+            clean[key] = _superusers(value)
         elif key == "changes_allowed":
             if not isinstance(value, bool):
                 raise Refused("changes_allowed must be true or false.")

@@ -274,6 +274,38 @@ def test_acl(engine: Any, clean: None, worker: None) -> None:  # noqa: F811
             change("acl_set_enabled", name="dc_app", enabled=True)
             assert _r(username="dc_app", password=new).ping()
 
+            # Phase 19a: the Users tab's summary, and delete with the typed name.
+            rows = _ok(b.get(f"/api/endpoints/{ep['id']}/redis/acl_users"))["rows"]
+            access = {x["name"]: x["access"] for x in rows}
+            assert access["dc_app"] == {
+                "level": "custom",  # read + write + connection, no transaction
+                "categories": ["connection", "read", "write"],
+                "keys": ["app:*"],
+                "channels": [],
+                "enabled": True,
+            }
+            assert access["dc_root"]["level"] == "admin"
+            change(
+                "acl_set_rules",
+                name="dc_app",
+                categories=["read", "write", "transaction", "connection"],
+                keys=["app:*"],
+            )
+            rows = _ok(b.get(f"/api/endpoints/{ep['id']}/redis/acl_users"))["rows"]
+            assert next(x for x in rows if x["name"] == "dc_app")["access"]["level"] == "read_write"
+            app3 = _r(username="dc_app", password=new)
+            assert app3.ping()
+            change("acl_delete_user", 400, name="dc_app", confirm="dc_ap")
+            for name in ("default", "dc_root"):
+                change("acl_delete_user", 400, name=name, confirm=name)
+            assert (
+                "deleted" in change("acl_delete_user", name="dc_app", confirm="dc_app")["message"]
+            )
+            assert not r.acl_getuser("dc_app")
+            with pytest.raises(redis.ConnectionError):
+                app3.ping()  # its connection was closed
+            change("acl_delete_user", 400, name="dc_app", confirm="dc_app")  # gone
+
             for name in ("default", "dc_root"):
                 msg = change("acl_rotate_password", 400, name=name)["error"]["message"]
                 assert "default user" in msg or "administrative" in msg
@@ -285,6 +317,10 @@ def test_acl(engine: Any, clean: None, worker: None) -> None:  # noqa: F811
         assert pw not in dump and new not in dump and TPW not in dump and "passwords" not in dump
         before = next(e for e in events if e.action == "redis.acl_set_rules").before
         assert "app:*" in json.dumps(before)
+        deleted = next(
+            e for e in events if e.action == "redis.acl_delete_user" and e.outcome == "success"
+        )
+        assert "app:*" in json.dumps(deleted.before) and deleted.detail["name"] == "dc_app"
     finally:
         r.unlink("app:x")
 

@@ -247,6 +247,16 @@ class AclEnable(AclName):
     enabled: bool
 
 
+class AclDelete(AclName):
+    confirm: str = Field(max_length=128)
+
+    @model_validator(mode="after")
+    def _typed(self) -> AclDelete:
+        if self.confirm != self.name:
+            raise ValueError("type the user's name to confirm")
+        return self
+
+
 class ClientKill(_Params):
     client_id: int = Field(ge=0, le=2**63 - 1)
 
@@ -272,9 +282,16 @@ PARAMS: dict[str, type[_Params]] = {
     "acl_set_rules": AclSetRules,
     "acl_set_enabled": AclEnable,
     "acl_rotate_password": AclName,
+    "acl_delete_user": AclDelete,
     "client_kill": ClientKill,
 }
-_ACL = {"acl_create_user", "acl_set_rules", "acl_set_enabled", "acl_rotate_password"}
+_ACL = {
+    "acl_create_user",
+    "acl_set_rules",
+    "acl_set_enabled",
+    "acl_rotate_password",
+    "acl_delete_user",
+}
 PERMISSION = {
     op: "redis.acl.manage" if op in _ACL else "redis.data.write"
     for op in PARAMS
@@ -383,6 +400,41 @@ def reaches_admin(view: dict[str, Any]) -> bool:
     return not all(any(i > last and c == rule for i, c in enumerate(cats)) for rule in SAFETY_RULES)
 
 
+# The simple access levels of the Users tab, as the categories they grant (Phase 19a).
+LEVELS: dict[str, tuple[str, ...]] = {
+    "read_only": ("read", "connection"),
+    "read_write": ("read", "write", "transaction", "connection"),
+}
+
+
+_KEY_RULE = re.compile(r"^(%[RW]+)?~")  # "~app:*" and "%R~app:*" (read-only) -> "app:*"
+
+
+def access_summary(view: dict[str, Any]) -> dict[str, Any]:
+    """What an ACL user may do, in the Users tab's terms: a level, the key patterns and
+    the channel patterns. `admin` users can run administrative or dangerous commands."""
+    flags = [f.lower() for f in view["flags"]]
+    granted = {c[2:].lower() for c in view["categories"] if c.startswith("+@")}
+    if reaches_admin(view) and not datacore_shaped(view):
+        level = "admin"  # users made only of DataCore categories get a re-save warning
+    elif view["commands"] or "allcommands" in flags:
+        level = "custom"
+    elif not granted:
+        level = "none"
+    else:
+        # Pub/sub is a separate choice in the Users tab, so it doesn't change the level.
+        level = next((k for k, v in LEVELS.items() if granted - {"pubsub"} == set(v)), "custom")
+    keys = ["*"] if "allkeys" in flags else [_KEY_RULE.sub("", k) for k in view["keys"]]
+    channels = ["*"] if "allchannels" in flags else [ch.lstrip("&") for ch in view["channels"]]
+    return {
+        "level": level,
+        "categories": sorted(granted),
+        "keys": keys,
+        "channels": channels if "pubsub" in granted or level in ("admin", "custom") else [],
+        "enabled": "on" in flags,
+    }
+
+
 class _Guard:
     def __init__(self, client: Any, protected: set[str]) -> None:
         self.client = client
@@ -453,6 +505,10 @@ def _apply(c: Any, g: _Guard, op: str, p: _Params) -> dict[str, Any]:
         before = g.acl_user(p.name, repair=True)
         c.execute_command("ACL", "SETUSER", p.name, *p.rules())
         return {"message": f"Rules for {p.name} replaced.", "before": before}
+    if isinstance(p, AclDelete):  # only takes rights away, so allowed before a re-save
+        before = g.acl_user(p.name, repair=True)
+        c.execute_command("ACL", "DELUSER", p.name)  # also closes its connections
+        return {"message": f"User {p.name} deleted; its connections were closed.", "before": before}
     if isinstance(p, AclEnable):
         before = g.acl_user(p.name, repair=not p.enabled)
         c.execute_command("ACL", "SETUSER", p.name, "on" if p.enabled else "off")

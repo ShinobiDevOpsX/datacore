@@ -705,7 +705,7 @@ Phases come from [SPEC.md §11](SPEC.md#11-development-roadmap). Security rules 
 |---|---|
 | Targeted backend run (lint, mypy, alembic check, downgrade to 0028 and back, `test_policy_settings.py`, settings, approvals, roles, access, audit, unit) | ✅ 128 passed, 2 skipped (need target databases) |
 | Frontend type-check, build, lint | ✅ |
-| Full suite (`ci.sh test`, allowlist forced empty, KI-129) | 268 backend tests passed; frontend OK; dev E2E and production smoke passed. gitleaks: 3 values, all in the git-ignored `deployment/secrets/dev-secrets.json` (KI-129). Trivy flagged DS-0002 only in other sessions' worktrees under `.claude/worktrees/` (KI-133); with those skipped, Trivy (filesystem and images) and SBOMs passed |
+| Full suite (`ci.sh test`, allowlist forced empty, KI-129) | 268 backend tests passed; frontend OK; dev E2E and production smoke passed. gitleaks: 3 values, all in the git-ignored `deployment/secrets/dev-secrets.json` (KI-129). Trivy flagged DS-0002 only in other sessions' worktrees in a hidden folder of the checkout (KI-133); with those skipped, Trivy (filesystem and images) and SBOMs passed |
 | Browser, fresh demo stack (port 18080), two admins | Change and Reset of the lockout threshold ("Changed here" shown); two-factor Request change created an organization-wide request, listed to the second admin as "Whole organization" and approved; Apply now set two-factor to No; six audit events (two policy changes; request, approve, use; the two-factor change) |
 
 ## Phase 17a checklist
@@ -912,3 +912,43 @@ Still open from the audit: low KI-148 to KI-154.
 
 Tests: `test_low_fixes.py`, `test_sql_guards.py::test_migration_dry_run_skips_lasting_calls`, header check in `test.sh`.
 All findings from the 2026-12-18 audit are now closed (KI-147 mitigated; its full fix is a credential-free Jenkins agent).
+
+## Phase 19a: Redis simple users (2026-12-18, D-141)
+
+- [x] Users tab on Redis endpoints (replaces the ACL users tab): login state, access level, keys and pub/sub channels per user; protected users and users needing a re-save marked.
+- [x] Create user: name, level (read-only, read & write, custom categories), keys (all, prefixes, patterns), pub/sub (none, all, prefixes); the exact rules are shown before sending; password generated and shown once.
+- [x] Edit access (pre-filled from the stored rules), disable/enable, new password, delete with the typed name (`acl_delete_user`: ACL DELUSER, connections closed, audited with the before-state).
+- [x] `access_summary` reads levels back from the stored rules; pub/sub doesn't change the level; users made before KI-142 show by their grants with a re-save warning; anything else is custom or administrator.
+- [x] Safety unchanged: `-@admin -@dangerous` after every grant, protected users refused by the worker, approvals (delete uses the access kind).
+
+### Test results
+| Check | Result |
+|---|---|
+| `tests/unit/test_redis_users.py` | 4 passed: levels round-trip, never admin, custom/none/admin/pub-sub/pre-KI-142 summaries, read-only key rules (`%R~`), typed delete, permission and approval kind |
+| `test_redis_admin.py::test_acl` (Redis 7) | summary over the API, edit to read & write, delete refused for a wrong name and protected users, delete closes connections, audit has the before-state and no passwords |
+| Backend suite (`test.sh --backend-only`) | 354 passed on the final code; ruff, mypy, alembic check clean |
+| Frontend lint, build | 0 warnings |
+| Browser, throwaway stack (`dc19a-demo`, port 18180, disposable Redis 7.4) | Users tab lists DataCore's login, `default` and an `+@all` user as protected; a hand-made `+@read +@write` user shows Custom with the re-save warning and was repaired by saving (Redis then had `-@admin -@dangerous`). Created `orders_reader` read-only on `orders:`: GET and SCAN work; SET, other keys, CONFIG and KEYS refused; only the hash stored. Edited to read & write with `orders.` channels: SET and PUBLISH on `orders.*` work, other channels and FLUSHDB refused. Deleted with the typed name. Four audit events, no password in them. Found and fixed: pub/sub made the level show Custom; pre-KI-142 users showed as Administrator |
+
+19a accepted (D-142). Then: 19b Kafka users (Apache Kafka via AlterUserScramCredentials; Redpanda via its admin API on the endpoint's existing admin port).
+
+## Phase 19b: Kafka / Redpanda users (2026-12-18, D-143)
+
+- [x] Users tab on Kafka and Redpanda endpoints: each user's SCRAM login and mechanisms, its ACLs in one line, and protection (DataCore's own logins, superusers). Names that only have ACLs are shown as "no SCRAM login".
+- [x] Create user (name, SCRAM-SHA-256/512, optional access preset), Add access, New password, Delete with the typed name (removes the login and all of its ACLs). Passwords are generated and shown once; existing users are never overwritten.
+- [x] Presets: consumer (READ + DESCRIBE topic, READ group), producer (WRITE + DESCRIBE topic), both; topic name or prefix, group name or prefix; the same rules as single ACLs.
+- [x] Apache Kafka via AlterUserScramCredentials / DescribeUserScramCredentials; Redpanda via its admin API on the endpoint's admin port (same login, same allowlist).
+- [x] Superusers: Redpanda reports them; Kafka endpoints have an Admin-set Superusers list (migration 0031, endpoint form), and Kafka user changes stay off until it is set. Backstop: new users and new passwords are checked by logging in; a user with cluster-wide rights is removed again, or its new password withheld.
+- [x] Approvals and permissions: `kafka.acl.manage`; access_change, credential_rotation for new passwords; worker re-checks as for every engine change.
+
+### Test results
+| Check | Result |
+|---|---|
+| `tests/unit/test_kafka_users.py` | 4 passed: presets to ACLs, request checks (names, mechanisms, wildcards, internal topics, short prefixes, consumer without group, typed delete), permissions and kinds, protection, the endpoint Superusers field |
+| `test_kafka_admin.py::test_users_kafka` (Kafka 4.1, SCRAM, ACL authorizer) | refused until superusers are listed; superuser and own-login refused; create with a preset, real login works; duplicate refused; add access; new password (old login fails, new works); typed delete removes 5 ACLs and the login; backstops for an unlisted superuser (create removed again, new password withheld); no password in the audit log |
+| `test_kafka_admin.py::test_users_redpanda` (Redpanda 25.1) | admin port required; create with a preset, list, new password, delete |
+| Backend suite (`test.sh --backend-only`) | 360 passed on the final code; ruff, mypy, alembic check clean |
+| Frontend lint, build | 0 warnings |
+| Browser, throwaway stack (`dc19b-demo`) with throwaway Kafka SCRAM and Redpanda brokers | Kafka Users tab without a superusers list: note shown, no Create button. Saved `User:ANONYMOUS probe` in the endpoint form (stored as `ANONYMOUS`, `probe`). Created `orders-svc` as consumer of `orders.` / group `orders-`: Kafka's own tools could read `orders.*` with group `orders-a` and only saw `orders.*`; writing, creating topics and reading `payments` were refused. Add access (producer on `orders.out`), new password: old one refused, new one wrote to `orders.out`. Typed delete: login refused, no ACLs left. Redpanda: created `rp-reader` with a consumer preset (visible in `rpk security user list`). Audit had all changes and no passwords. Found and fixed during checks: Kafka's hidden `super.users` was read as "no superusers" (allowed creating `ANONYMOUS`); ordinary users failed the login check |
+
+19b accepted (D-144). Phase 19 complete; 19a and 19b not yet committed.

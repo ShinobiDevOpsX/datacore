@@ -41,6 +41,7 @@ class EndpointOut(BaseModel):
     database: str | None
     username: str | None
     admin_port: int | None
+    superusers: list[str] | None
     sasl_mechanism: str | None
     changes_allowed: bool
     status: str
@@ -149,6 +150,7 @@ class EndpointIn(BaseModel):
     manage_username: str | None = Field(default=None, max_length=128)
     manage_secret_ref: SecretRef | None = None
     admin_port: int | None = Field(default=None, ge=1, le=65535)
+    superusers: list[str] | None = Field(default=None, max_length=100)
     sasl_mechanism: Sasl | None = None
     changes_allowed: bool = False
 
@@ -167,6 +169,7 @@ class EndpointPatch(BaseModel):
     manage_username: str | None = Field(default=None, max_length=128)
     manage_secret_ref: SecretRef | None = None
     admin_port: int | None = Field(default=None, ge=1, le=65535)
+    superusers: list[str] | None = Field(default=None, max_length=100)
     sasl_mechanism: Sasl | None = None
     changes_allowed: bool | None = None
 
@@ -195,6 +198,7 @@ def _endpoint(v: envs.EndpointView) -> EndpointOut:
         database=e.database,
         username=e.username,
         admin_port=e.admin_port,
+        superusers=e.superusers,
         sasl_mechanism=e.sasl_mechanism,
         changes_allowed=e.changes_allowed,
         status=e.status,

@@ -33,6 +33,8 @@ class Target:
     password: str | None = field(default=None, repr=False)
     database: str | None = None
     admin_port: int | None = None
+    # Kafka/Redpanda superusers an Admin listed (D-143); None when not set.
+    superusers: tuple[str, ...] | None = None
     sasl_mechanism: str | None = None
     # The allowlist, for engines that learn further addresses after connecting (Kafka).
     allowed_networks: tuple[str, ...] = ()

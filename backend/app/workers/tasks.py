@@ -270,7 +270,7 @@ class EngineReadTask(DataCoreTask):
                 raise ProbeError("Endpoint is disabled or archived.")
             target, ref, secrets = build_target(settings, e, c)
             try:
-                if self.engine == "redis":
+                if self.engine in ("redis", "kafka"):
                     logins = (e.username, e.manage_username)
                     result: dict[str, Any] = catalog.run(target, payload.op, payload.params, logins)
                 else:

@@ -326,7 +326,12 @@ def _replication(c: Any, p: dict[str, Any]) -> dict[str, Any]:
 def _acl_users(c: Any, p: dict[str, Any]) -> dict[str, Any]:
     import redis
 
-    from app.adapters.redis_admin import _acl_view, needs_safer_rules, protected_reason
+    from app.adapters.redis_admin import (
+        _acl_view,
+        access_summary,
+        needs_safer_rules,
+        protected_reason,
+    )
 
     logins = {x for x in p.pop("_logins", ()) if x}
     try:
@@ -342,6 +347,7 @@ def _acl_users(c: Any, p: dict[str, Any]) -> dict[str, Any]:
                     "name": name,
                     **show(u),
                     "protected": reason,
+                    "access": access_summary(_acl_view(u)),
                     # Made before KI-142: re-save its rules to remove admin commands.
                     "needs_safer_rules": reason is None and needs_safer_rules(_acl_view(u)),
                 }

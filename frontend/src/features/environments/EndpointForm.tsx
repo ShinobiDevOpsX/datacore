@@ -39,6 +39,7 @@ export function EndpointForm({
     database: endpoint?.database ?? '',
     username: endpoint?.username ?? '',
     admin_port: endpoint?.admin_port ? String(endpoint.admin_port) : '',
+    superusers: (endpoint?.superusers ?? []).join(' '),
     sasl: endpoint?.sasl_mechanism ?? '',
     ref_project: ref?.project ?? '',
     ref_env: ref?.environment ?? '',
@@ -51,6 +52,7 @@ export function EndpointForm({
     m_key: endpoint?.manage_secret_ref?.key ?? '',
   })
   const [allow, setAllow] = useState(endpoint?.changes_allowed ?? false)
+  const [supersSet, setSupersSet] = useState(endpoint?.superusers != null)
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value })
   const hasDb = engine === 'postgresql' || engine === 'clickhouse'
   const isKafka = engine === 'kafka' || engine === 'redpanda'
@@ -79,6 +81,7 @@ export function EndpointForm({
       database: hasDb ? blank(f.database) : null,
       username: blank(f.username),
       admin_port: engine === 'redpanda' && f.admin_port ? Number(f.admin_port) : null,
+      superusers: isKafka && supersSet ? f.superusers.split(/[\s,;]+/).filter(Boolean) : null,
       sasl_mechanism: isKafka && f.sasl ? (f.sasl as EndpointInput['sasl_mechanism']) : null,
       secret_ref: refParts.every(Boolean) ? ref_ : null,
       manage_username: mSet ? f.m_user.trim() : null,
@@ -137,6 +140,22 @@ export function EndpointForm({
           </Field>
         )}
       </div>
+      {isKafka && (
+        <fieldset className="space-y-2">
+          <legend className="text-sm font-medium">Superusers</legend>
+          <p className="text-xs text-muted-foreground">
+            The cluster&apos;s superusers (its <code className="font-mono">super.users</code> setting), names only. Apache Kafka doesn&apos;t report them, so DataCore
+            won&apos;t create, change or delete Kafka users until they are listed here.{engine === 'redpanda' ? ' Redpanda reports its own; anything listed here is added.' : ''}
+          </p>
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={supersSet} onChange={(e) => setSupersSet(e.target.checked)} />
+            I&apos;ve listed this cluster&apos;s superusers (leave the list empty if it has none)
+          </label>
+          {supersSet && (
+            <Input id={`ep-supers-${clusterId}`} aria-label="Superuser names" className="font-mono text-xs" value={f.superusers} onChange={set('superusers')} placeholder="admin ops-admin" autoComplete="off" />
+          )}
+        </fieldset>
+      )}
       <fieldset className="space-y-2">
         <legend className="text-sm font-medium">Password location in Infisical (optional)</legend>
         <p className="text-xs text-muted-foreground">

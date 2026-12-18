@@ -8,6 +8,7 @@ import { errorText } from '@/features/employees/errors'
 import { EnvBadges } from '@/features/environments/badges'
 import { type KafkaEndpoint, type KafkaOneRow, useKafka, useKafkaEndpoints } from '@/features/kafka/api'
 import { CreateAcl, DeleteAcl, NewTopic, ResetOffsets, TopicActions } from '@/features/kafka/Changes'
+import { KafkaUsersTab } from '@/features/kafka/Users'
 import { ChangesBlocked } from '@/features/postgres/Changes'
 import type { Row } from '@/features/postgres/api'
 import { DataTable, QueryState } from '@/features/postgres/DataTable'
@@ -344,7 +345,7 @@ function Acls({ id, ep }: { id: string; ep?: KafkaEndpoint }) {
 
 // ------------------------------------------------------------------ page
 
-type Tab = 'cluster' | 'topics' | 'groups' | 'acls'
+type Tab = 'cluster' | 'topics' | 'groups' | 'users' | 'acls'
 
 export function KafkaEndpointPage() {
   const { id = '' } = useParams()
@@ -389,6 +390,7 @@ export function KafkaEndpointPage() {
           ['topics', 'Topics'],
           ['groups', 'Consumer groups'],
           ['cluster', 'Cluster & brokers'],
+          ['users', 'Users'],
           ['acls', 'ACLs'],
         ]}
         value={tab}
@@ -397,6 +399,7 @@ export function KafkaEndpointPage() {
       {tab === 'cluster' && <Cluster id={id} cluster={cluster} />}
       {tab === 'topics' && <Topics id={id} ep={ep} />}
       {tab === 'groups' && <Groups id={id} ep={ep} />}
+      {tab === 'users' && ep && <KafkaUsersTab ep={ep} />}
       {tab === 'acls' && <Acls id={id} ep={ep} />}
     </div>
   )

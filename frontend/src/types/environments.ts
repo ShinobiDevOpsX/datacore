@@ -30,6 +30,8 @@ export interface EndpointInfo {
   database: string | null
   username: string | null
   admin_port: number | null
+  /** Kafka/Redpanda superusers an Admin listed (D-143); null when not set. */
+  superusers: string[] | null
   sasl_mechanism: SaslMechanism | null
   status: Status
   effective_status: Status
@@ -99,6 +101,8 @@ export interface EndpointInput {
   manage_username: string | null
   manage_secret_ref: SecretRef | null
   admin_port: number | null
+  /** Kafka/Redpanda superusers an Admin listed (D-143); null when not set. */
+  superusers: string[] | null
   sasl_mechanism: SaslMechanism | null
   changes_allowed: boolean
 }

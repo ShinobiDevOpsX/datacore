@@ -11,7 +11,15 @@ from typing import Any
 
 import pytest
 from confluent_kafka import Consumer, KafkaException, Producer, TopicPartition
-from confluent_kafka.admin import AdminClient, ConfigResource, ResourceType
+from confluent_kafka.admin import (
+    AdminClient,
+    ConfigResource,
+    ResourceType,
+    ScramCredentialInfo,
+    ScramMechanism,
+    UserScramCredentialDeletion,
+    UserScramCredentialUpsertion,
+)
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -462,3 +470,112 @@ def test_units() -> None:
     assert set(kafka_admin.NEEDS_MANAGE_LOGIN).isdisjoint(kafka_admin.ALLOWED_ON_PRODUCTION)
     assert kafka_admin.PERMISSION["create_acl"] == "kafka.acl.manage"
     assert kafka_admin.PERMISSION["reset_offsets"] == "kafka.group.manage"
+
+
+def _login(name: str, user: str, password: str, ok: bool = True) -> None:
+    """Logs in to kafka-sasl as `user`; new or changed SCRAM credentials take a moment."""
+    conf = _conf(name) | {"sasl.username": user, "sasl.password": password}
+    for _ in range(10):
+        try:
+            AdminClient(conf).list_topics(timeout=5)
+            worked = True
+        except KafkaException:
+            worked = False
+        if worked == ok:
+            return
+        time.sleep(1)
+    raise AssertionError(f"login as {user} {'failed' if ok else 'still works'}")
+
+
+def test_users_kafka(engine: Any, worker: None) -> None:  # noqa: F811
+    """19b, D-143: SCRAM users on Apache Kafka (AlterUserScramCredentials)."""
+    name = "kafka-sasl"
+    _, email = make(engine, "admin")
+    user = f"dc19b_{uuid.uuid4().hex[:6]}"
+    access = {
+        "role": "consumer", "topic": "dc19b.", "topic_pattern": "PREFIXED", "group": "dc19b-",
+    }  # fmt: skip
+    with Browser() as b:
+        signed_in(b, email)
+        ep = _ep(b, name)
+        change = _changer(b, ep)
+        users = lambda: _ok(b.get(f"/api/endpoints/{ep['id']}/kafka/users"))  # noqa: E731
+
+        # Kafka hides super.users: nothing changes until an Admin lists them.
+        listed = users()
+        assert next(r for r in listed["rows"] if r["name"] == "probe")["protected"]
+        assert "list them" in _msg(change("create_user", 400, name=user))
+        res = b.patch(f"/api/endpoints/{ep['id']}", {"superusers": ["User:probe", "ANONYMOUS"]})
+        assert res.status_code == 200, res.text
+        assert "superuser" in _msg(change("create_user", 400, name="ANONYMOUS"))
+        assert "own login" in _msg(change("rotate_user_password", 400, name="probe"))
+
+        made = change("create_user", name=user, access=access)
+        first = made["password"]
+        _login(name, user, first)
+        row = next(r for r in users()["rows"] if r["name"] == user)
+        assert row["login"] and row["mechanisms"] == ["SCRAM-SHA-256"] and row["protected"] is None
+        assert {(a["resource_type"], a["operation"]) for a in row["acls"]} == {
+            ("TOPIC", "READ"), ("TOPIC", "DESCRIBE"), ("GROUP", "READ"),
+        }  # fmt: skip
+        assert "already exists" in _msg(change("create_user", 400, name=user))
+        change("grant_user_access", name=user, access={"role": "producer", "topic": "dc19b.out"})
+
+        second = change("rotate_user_password", name=user)["password"]
+        assert second != first
+        _login(name, user, second)
+        _login(name, user, first, ok=False)
+
+        assert "name to confirm" in _msg(change("delete_user", 400, name=user, confirm="x"))
+        assert "5 ACL" in change("delete_user", name=user, confirm=user)["message"]
+        _login(name, user, second, ok=False)
+        assert all(r["name"] != user for r in users()["rows"])
+        assert "not found" in _msg(change("delete_user", 400, name=user, confirm=user))
+
+        # Backstop: a superuser the Admin forgot to list is caught and removed again.
+        res = b.patch(f"/api/endpoints/{ep['id']}", {"superusers": []})
+        assert res.status_code == 200, res.text
+        assert "cluster-wide" in _msg(change("create_user", 400, name="ANONYMOUS"))
+        assert all(r["name"] != "ANONYMOUS" for r in users()["rows"])
+        # ...and an unlisted superuser that already has a login never gets a password shown.
+        a = AdminClient(_conf(name))
+        info = ScramCredentialInfo(ScramMechanism.SCRAM_SHA_256, 4096)
+        up = UserScramCredentialUpsertion("ANONYMOUS", info, b"x" * 16)
+        for f in a.alter_user_scram_credentials([up]).values():
+            f.result(15)
+        try:
+            res = change("rotate_user_password", 400, name="ANONYMOUS")
+            assert "won't show" in _msg(res) and "password" not in res
+        finally:
+            gone = UserScramCredentialDeletion("ANONYMOUS", ScramMechanism.SCRAM_SHA_256)
+            for f in a.alter_user_scram_credentials([gone]).values():
+                f.result(15)
+    events = _events(engine, ep)
+    dumped = json.dumps([[e.detail, e.before] for e in events], default=str)
+    assert first not in dumped and second not in dumped
+    deleted = next(e for e in events if e.action == "kafka.delete_user" and e.outcome == "success")
+    assert len(deleted.before["acls"]) == 5
+    assert ("kafka.rotate_user_password", "success") in {(e.action, e.outcome) for e in events}
+
+
+def test_users_redpanda(engine: Any, worker: None) -> None:  # noqa: F811
+    """19b, D-143: Redpanda users through its admin API (it doesn't support KIP-554)."""
+    _, email = make(engine, "admin")
+    user = f"dc19b_{uuid.uuid4().hex[:6]}"
+    with Browser() as b:
+        signed_in(b, email)
+        ep = _ep(b, "redpanda", allow=True)
+        change = _changer(b, ep)
+        assert "admin API port" in _msg(change("create_user", 400, name=user))
+        res = b.patch(f"/api/endpoints/{ep['id']}", {"admin_port": 9644})
+        assert res.status_code == 200, res.text
+        assert change("create_user", name=user, access={"role": "producer", "topic": "dc19b.rp"})[
+            "password"
+        ]
+        rows = _ok(b.get(f"/api/endpoints/{ep['id']}/kafka/users"))["rows"]
+        row = next(r for r in rows if r["name"] == user)
+        assert row["login"] and len(row["acls"]) == 2
+        assert change("rotate_user_password", name=user)["password"]
+        change("delete_user", name=user, confirm=user)
+        rows = _ok(b.get(f"/api/endpoints/{ep['id']}/kafka/users"))["rows"]
+        assert all(r["name"] != user for r in rows)

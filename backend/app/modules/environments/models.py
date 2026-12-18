@@ -144,6 +144,8 @@ class Endpoint(Base):
     )
     # Redpanda Admin API port on the same host (version and cluster health).
     admin_port: Mapped[int | None] = mapped_column(Integer)
+    # Kafka/Redpanda superusers an Admin lists (Kafka hides super.users; D-143). None = unset.
+    superusers: Mapped[list[str] | None] = mapped_column(JSONB(none_as_null=True))
     # Kafka/Redpanda SASL mechanism, used when a username is set.
     sasl_mechanism: Mapped[str | None] = mapped_column(String(16))
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="active")

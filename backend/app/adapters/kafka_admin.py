@@ -11,11 +11,19 @@ Safety rules, enforced here regardless of who asks (D-067):
 - Offsets are reset only for groups with no active members, after a preview.
 - ACLs only for topics and consumer groups, from a fixed operation list: never cluster
   ACLs, `All`, or wildcard names, and never on the principals DataCore connects as.
+- SCRAM users (19b, D-143): DataCore generates the password and shows it once. Creating
+  never overwrites an existing user; DataCore's own logins and superusers are never
+  rotated, deleted or (for superuser names) created. Deleting needs the name typed again
+  and also removes the user's ACLs. Kafka uses AlterUserScramCredentials (KIP-554);
+  Redpanda, which doesn't support it, its admin API on the endpoint's admin port.
 - The broker addresses the cluster advertises are checked first (`kafka_catalog.connect`)."""
 
 from __future__ import annotations
 
+import dataclasses
 import re
+import secrets
+import time
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
@@ -23,11 +31,20 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 from app.adapters.base import ProbeError, Target, scrub
 from app.adapters.kafka_catalog import (
     GROUP_PATTERN,
+    MECHANISMS,
+    NO_ADMIN_PORT,
     TOPIC_PATTERN,
+    AdminApiError,
     Conn,
+    _acls,
+    _admin_refused,
+    admin_request,
     connect,
     group_offsets,
     kadmin,
+    protected_user,
+    scram_users,
+    superusers,
     watermarks,
 )
 
@@ -160,6 +177,85 @@ class Acl(_Params):
         return self
 
 
+USER_PATTERN = r"^[A-Za-z0-9._@=-]{1,128}$"  # the user part of PRINCIPAL_PATTERN
+SCRAM_ITERATIONS = 8192
+ROLES = {
+    "consumer": (("TOPIC", "READ"), ("TOPIC", "DESCRIBE"), ("GROUP", "READ")),
+    "producer": (("TOPIC", "WRITE"), ("TOPIC", "DESCRIBE")),
+}
+ROLES["both"] = ROLES["consumer"] + ROLES["producer"][:1]
+
+
+class Access(_Params):
+    """A simple access preset, turned into topic and consumer-group ACLs."""
+
+    role: Literal["consumer", "producer", "both"]
+    topic: str = Field(min_length=1, max_length=249)
+    topic_pattern: Literal["LITERAL", "PREFIXED"] = "LITERAL"
+    group: str | None = Field(default=None, min_length=1, max_length=249)
+    group_pattern: Literal["LITERAL", "PREFIXED"] = "PREFIXED"
+
+    def acls(self, user: str) -> list[Acl]:
+        out = []
+        for rtype, operation in ROLES[self.role]:
+            name, pattern = (
+                (self.topic, self.topic_pattern)
+                if rtype == "TOPIC"
+                else (self.group or "", self.group_pattern)
+            )
+            out.append(
+                {
+                    "principal": f"User:{user}",
+                    "resource_type": rtype,
+                    "resource_name": name,
+                    "pattern_type": pattern,
+                    "operation": operation,
+                }
+            )
+        try:
+            return [Acl.model_validate(a) for a in out]
+        except ValidationError as exc:
+            raise ValueError(exc.errors()[0]["msg"].removeprefix("Value error, ")) from None
+
+
+class UserName(_Params):
+    name: str = Field(pattern=USER_PATTERN)
+
+
+class _WithAccess(UserName):
+    access: Access | None = None
+
+    @model_validator(mode="after")
+    def _access(self) -> _WithAccess:
+        if self.access is not None:
+            if self.access.role != "producer" and not self.access.group:
+                raise ValueError("a consumer needs a consumer group (or a group prefix)")
+            self.access.acls(self.name)  # same rules as single ACLs
+        return self
+
+
+class CreateUser(_WithAccess):
+    mechanism: Literal[MECHANISMS] = "SCRAM-SHA-256"  # type: ignore[valid-type]
+
+
+class GrantAccess(_WithAccess):
+    access: Access
+
+
+class RotateUser(UserName):
+    mechanism: Literal[MECHANISMS] | None = None  # type: ignore[valid-type]
+
+
+class DeleteUser(UserName):
+    confirm: str = Field(max_length=128)
+
+    @model_validator(mode="after")
+    def _confirmed(self) -> DeleteUser:
+        if self.confirm != self.name:
+            raise ValueError("type the user's name to confirm")
+        return self
+
+
 PARAMS: dict[str, type[_Params]] = {
     "create_topic": CreateTopic,
     "topic_config_preview": TopicConfig,
@@ -171,11 +267,15 @@ PARAMS: dict[str, type[_Params]] = {
     "reset_offsets": ResetOffsets,
     "create_acl": Acl,
     "delete_acl": Acl,
+    "create_user": CreateUser,
+    "rotate_user_password": RotateUser,
+    "grant_user_access": GrantAccess,
+    "delete_user": DeleteUser,
 }
 PERMISSION = {
     op: (
-        "kafka.acl.manage"
-        if op.endswith("_acl")
+        "kafka.acl.manage"  # users are access too, like Redis ACL users (D-143)
+        if op.endswith(("_acl", "_user", "_user_password", "_user_access"))
         else "kafka.group.manage"
         if op.startswith("reset_offsets")
         else "kafka.topic.manage"
@@ -269,6 +369,8 @@ def _apply(c: Conn, op: str, p: _Params, protected: set[str]) -> dict[str, Any]:
         return _reset_offsets(c, op, p)
     if isinstance(p, Acl):
         return _acl(c, op, p, protected)
+    if isinstance(p, UserName):
+        return _user(c, p, protected)
     raise ProbeError("Unknown change.")
 
 
@@ -491,6 +593,180 @@ def _acl(c: Conn, op: str, p: Acl, protected: set[str]) -> dict[str, Any]:
     if not deleted:
         raise ProbeError("No such ACL.")
     return {"message": f"ACL removed: {shown}."}
+
+
+# ------------------------------------------------------------------ SCRAM users (19b)
+
+
+def _scram(c: Conn, user: str, mechanism: str, password: str | None) -> None:
+    """Upsert (password) or delete (None) one SCRAM credential."""
+    ka = kadmin()
+    mech = getattr(ka.ScramMechanism, mechanism.replace("-", "_"))
+    change = (
+        ka.UserScramCredentialUpsertion(
+            user, ka.ScramCredentialInfo(mech, SCRAM_ITERATIONS), password.encode()
+        )
+        if password is not None
+        else ka.UserScramCredentialDeletion(user, mech)
+    )
+    _wait_all(c, c.admin.alter_user_scram_credentials([change]))
+
+
+def _redpanda(c: Conn, method: str, path: str, body: dict[str, Any] | None, doing: str) -> None:
+    try:
+        admin_request(c.t, method, path, body)
+    except AdminApiError as e:
+        raise _admin_refused(e, doing) from None
+
+
+def _grant(c: Conn, name: str, access: Access, protected: set[str]) -> list[str]:
+    shown = []
+    for a in access.acls(name):
+        _acl(c, "create_acl", a, protected)
+        shown.append(
+            f"{a.operation} {a.resource_type.lower()} {a.resource_name}"
+            f"{'*' if a.pattern_type == 'PREFIXED' else ''}"
+        )
+    return shown
+
+
+def _drop_acls(c: Conn, name: str) -> list[dict[str, Any]]:
+    """Removes every ACL of User:name; returns what was there. Nothing without an authorizer."""
+    listed = _acls(c, {})
+    if not listed["enabled"]:
+        return []
+    ka = kadmin()
+    f = ka.AclBindingFilter(
+        ka.ResourceType.ANY, None, ka.ResourcePatternType.ANY, f"User:{name}", None,
+        ka.AclOperation.ANY, ka.AclPermissionType.ANY,
+    )  # fmt: skip
+    for fut in c.admin.delete_acls([f]).values():
+        c.wait(fut)
+    return [r for r in listed["rows"] if r["principal"] == f"User:{name}"]
+
+
+SUPERUSERS_UNKNOWN = (
+    "DataCore can't tell which users are superusers on this cluster (Apache Kafka doesn't"
+    " report super.users). An Admin must list them in this endpoint's settings first;"
+    " an empty list means there are none."
+)
+CLUSTER_WIDE = {"ALL", "ALTER", "ALTER_CONFIGS", "CLUSTER_ACTION", "CREATE"}
+
+
+def _remove_login(c: Conn, name: str, mechanisms: list[str]) -> None:
+    if c.t.engine == "redpanda":
+        _redpanda(c, "DELETE", f"/v1/security/users/{name}", None, "delete users")
+    else:
+        for mech in mechanisms:
+            _scram(c, name, mech, None)
+
+
+def _cluster_wide(t: Target, name: str, password: str) -> str | None:
+    """Backstop for a superuser DataCore doesn't know of: logs in as the new user and
+    returns the cluster-wide operations it may run (None when it has none). Skipped when
+    the endpoint doesn't use SASL (no login to check). A login that fails counts as
+    cluster-wide, so the new user is removed rather than trusted."""
+    from confluent_kafka import KafkaException
+
+    if not t.username:
+        return None
+    as_user = dataclasses.replace(t, username=name, password=password)
+    for attempt in range(6):  # new SCRAM credentials take a moment to reach the broker
+        try:
+            with connect(as_user) as c:
+                d = c.wait(c.admin.describe_cluster(include_authorized_operations=True))
+            # Kafka reports none to users that may not even describe the cluster;
+            # a superuser always gets the full list.
+            ops = d.authorized_operations or []
+            wide = sorted({str(getattr(o, "name", o)) for o in ops} & CLUSTER_WIDE)
+            return ", ".join(wide) or None
+        except (KafkaException, ProbeError):
+            if attempt == 5:
+                return "couldn't be checked"
+            time.sleep(1)
+    return "couldn't be checked"
+
+
+def _user(c: Conn, p: UserName, protected: set[str]) -> dict[str, Any]:
+    redpanda = c.t.engine == "redpanda"
+    if redpanda and not c.t.admin_port:
+        raise ProbeError(NO_ADMIN_PORT)
+    users = scram_users(c)
+    supers = superusers(c)
+    if supers is None:
+        raise ProbeError(SUPERUSERS_UNKNOWN)
+    reason = protected_user(p.name, protected, supers)
+    if reason:
+        raise ProbeError(f"DataCore doesn't change {p.name}: it is {reason}.")
+    exists = p.name in users
+    path = f"/v1/security/users/{p.name}"
+
+    if isinstance(p, CreateUser):
+        if exists:
+            raise ProbeError(f"User {p.name} already exists; use New password to change it.")
+        password = secrets.token_urlsafe(24)
+        if redpanda:
+            body = {"username": p.name, "password": password, "algorithm": p.mechanism}
+            _redpanda(c, "POST", "/v1/security/users", body, "create users")
+        else:
+            _scram(c, p.name, p.mechanism, password)
+        wide = _cluster_wide(c.t, p.name, password)
+        if wide:
+            _remove_login(c, p.name, [p.mechanism])
+            raise ProbeError(
+                f"{p.name} would have cluster-wide rights ({wide}), so DataCore removed it"
+                " again. Is it a superuser? Pick another name."
+            )
+        granted = _grant(c, p.name, p.access, protected) if p.access else []
+        return {
+            "message": f"User {p.name} created"
+            + (f" with {', '.join(granted)}." if granted else " with no access yet."),
+            "password": password,
+        }
+    if not exists:
+        raise ProbeError(f"User {p.name} not found.")
+    if isinstance(p, GrantAccess):
+        granted = _grant(c, p.name, p.access, protected)
+        return {"message": f"{p.name} can now: {', '.join(granted)}."}
+    if isinstance(p, RotateUser):
+        password = secrets.token_urlsafe(24)
+        if redpanda:
+            body = {
+                "username": p.name, "password": password,
+                "algorithm": p.mechanism or "SCRAM-SHA-256",
+            }  # fmt: skip
+            _redpanda(c, "PUT", path, body, "change passwords")
+        else:
+            for mech in users[p.name] or [p.mechanism or "SCRAM-SHA-256"]:
+                _scram(c, p.name, mech, password)
+        wide = _cluster_wide(c.t, p.name, password)
+        if wide:  # a superuser nobody listed: its old password is gone, but nobody gets the new one
+            raise ProbeError(
+                f"{p.name} has cluster-wide rights ({wide}). Its password was changed, but"
+                " DataCore won't show the new one: a cluster administrator must set it. Add"
+                f" {p.name} to this endpoint's superusers."
+            )
+        return {
+            "message": f"New password set for {p.name}. Clients using the old one fail at their"
+            " next login; open connections may stay up until they reconnect.",
+            "password": password,
+        }
+    assert isinstance(p, DeleteUser)
+    before: dict[str, Any] = {"mechanisms": users[p.name]}
+    _remove_login(c, p.name, users[p.name])
+    try:
+        before["acls"] = _drop_acls(c, p.name)
+    except Exception as exc:  # the login is gone; say exactly what is left
+        raise ProbeError(
+            f"{p.name} can no longer log in, but its ACLs weren't removed ({_reason(exc)});"
+            " remove them on the ACLs tab."
+        ) from None
+    n = len(before["acls"])
+    return {
+        "message": f"User {p.name} deleted with its {n} ACL(s). Clients logged in as it fail"
+        " at their next login.",
+        "before": before,
+    }
 
 
 def audit_detail(op: str, raw: dict[str, Any]) -> dict[str, Any]:
