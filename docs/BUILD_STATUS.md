@@ -49,7 +49,7 @@ Phases come from [SPEC.md §11](SPEC.md#11-development-roadmap). Security rules 
 | 17a | Simple PostgreSQL users: Users tab, create with read-only/read-write/custom for one or all databases (future tables via default privileges), edit as a previewed diff, delete with ownership reassignment (D-123) | ✅ Accepted (D-124) |
 | 17b | Simple ClickHouse users: same Users tab, read-only/read-write/custom on one or all databases (`db.*`, future tables included), edit as a previewed diff, delete with typed confirmation (D-125) | ✅ Accepted (D-126) |
 | 18a | Dark theme and visual refresh: dark default with light/system switch, grouped sidebar, ⌘K jump list, refreshed cards, tables, badges, buttons, inputs and tabs, charts and SQL editor follow the theme (D-129) | ✅ Accepted (D-130) |
-| 18b | Overview dashboard | ⏳ After 18a |
+| 18b | Overview dashboard: figures, environment cards with endpoint health, needs attention, recent activity, from existing server-filtered APIs (D-131) | ✅ Accepted (D-132) |
 
 ## Phase 0 completion checklist
 - [x] Repository inspected (it was empty apart from the project brief)
@@ -851,3 +851,15 @@ Checklist:
 - [x] Trend chart axes/grid and Monaco follow the theme live; all text colours ≥ 4.5:1 contrast in both themes, chart lines ≥ 4:1.
 
 Tests: frontend lint and build pass (no backend change). Browser check on staging data: dark and light, Environments, Kafka, SQL workspace, Monitoring with trend chart, ⌘K search and Enter navigation, narrow and 1400 px widths.
+
+## Phase 18b (2026-12-18, D-131)
+
+Checklist:
+- [x] `features/overview/Dashboard.tsx` on the Overview page; no new backend route.
+- [x] Figures: endpoints healthy / total, open approvals (and how many wait for you), jobs waiting in queues (org-wide monitoring only), failed or stuck jobs. Each links to its page.
+- [x] Environment cards: every active environment you can see, its endpoints with engine, version and a labelled health dot; "Add endpoint" when empty; production marked.
+- [x] Needs attention: unhealthy endpoints, queries over 5 min, lagging consumer groups, failed/stuck transfers, migrations and retention runs, approvals waiting for you.
+- [x] Recent activity: the last 10 audit events by people (scheduled health checks left out), endpoint ids shown as names you can see; the card is left out without `audit.read`.
+- [x] Monitoring stays the detailed page. The ⌘K hook moved to `layouts/useCommandPalette.ts` (oxlint fast-refresh warning).
+
+Tests: `tests/integration/test_overview_sources.py` (a viewer scoped to one environment gets only that environment from every dashboard source, no queue/worker data, 403 on audit). Backend suite 303 passed. The audit-event helpers in the Redis and ClickHouse tests now order by id: an unordered query made `test_redis_admin` pick the wrong event once the new test added rows (test bug, not a product bug). Frontend lint (0 warnings) and build pass. Browser check on staging in dark and light.

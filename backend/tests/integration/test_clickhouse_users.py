@@ -225,7 +225,11 @@ def test_create_edit_delete(engine: Any, dbs: None, worker: None) -> None:  # no
 
     with Session(engine) as s:
         events = (
-            s.execute(select(AuditEvent).where(AuditEvent.target == f"endpoint:{ep['id']}"))
+            s.execute(
+                select(AuditEvent)
+                .where(AuditEvent.target == f"endpoint:{ep['id']}")
+                .order_by(AuditEvent.id)
+            )
             .scalars()
             .all()
         )

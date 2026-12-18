@@ -105,7 +105,11 @@ def _changer(b: Browser, ep: dict[str, Any]) -> Any:
 def _events(engine: Any, ep: dict[str, Any]) -> list[AuditEvent]:  # noqa: F811
     with Session(engine) as s:
         return list(
-            s.execute(select(AuditEvent).where(AuditEvent.target == f"endpoint:{ep['id']}"))
+            s.execute(
+                select(AuditEvent)
+                .where(AuditEvent.target == f"endpoint:{ep['id']}")
+                .order_by(AuditEvent.id)  # oldest first: tests pick "the first" event
+            )
             .scalars()
             .all()
         )

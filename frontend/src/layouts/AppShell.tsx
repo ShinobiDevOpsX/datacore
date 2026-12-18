@@ -3,7 +3,8 @@ import { NavLink, Outlet, useNavigate } from 'react-router'
 import { isDelivered, NAV_GROUPS, NAV_ITEMS } from '@/config/navigation'
 import { ApprovalPrompt } from '@/features/audit/ApprovalPrompt'
 import { useLogout, useSession } from '@/features/auth/useSession'
-import { useCommandPalette } from '@/layouts/CommandPalette'
+import { CommandPalette } from '@/layouts/CommandPalette'
+import { useCommandPalette } from '@/layouts/useCommandPalette'
 import { cn } from '@/lib/utils'
 import { type ThemeChoice, useThemeStore } from '@/stores/theme'
 import { useUiStore } from '@/stores/ui'
@@ -44,7 +45,7 @@ export function AppShell() {
   const { data: session } = useSession()
   const logout = useLogout()
   const navigate = useNavigate()
-  const { setOpen, palette } = useCommandPalette()
+  const { open, setOpen } = useCommandPalette()
   const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
   const items = NAV_ITEMS.filter((i) => !i.permission || session?.permissions.includes(i.permission))
 
@@ -161,7 +162,7 @@ export function AppShell() {
           <ApprovalPrompt />
         </main>
       </div>
-      {palette}
+      {open && <CommandPalette onClose={() => setOpen(false)} />}
     </div>
   )
 }

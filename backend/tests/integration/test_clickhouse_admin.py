@@ -207,7 +207,11 @@ def test_access_management(
 
     with Session(engine) as s:
         events = (
-            s.execute(select(AuditEvent).where(AuditEvent.target == f"endpoint:{ep['id']}"))
+            s.execute(
+                select(AuditEvent)
+                .where(AuditEvent.target == f"endpoint:{ep['id']}")
+                .order_by(AuditEvent.id)
+            )
             .scalars()
             .all()
         )

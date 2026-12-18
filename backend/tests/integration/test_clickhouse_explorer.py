@@ -174,7 +174,11 @@ def test_explorer_and_monitoring(engine: Any, sample: None, ch_worker: None) -> 
 
     with Session(engine) as s:
         events = (
-            s.execute(select(AuditEvent).where(AuditEvent.target == f"endpoint:{ep['id']}"))
+            s.execute(
+                select(AuditEvent)
+                .where(AuditEvent.target == f"endpoint:{ep['id']}")
+                .order_by(AuditEvent.id)
+            )
             .scalars()
             .all()
         )

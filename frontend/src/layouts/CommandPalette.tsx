@@ -35,7 +35,7 @@ function endpointEntries(list: EndpointLike[] | undefined, engine: string, base:
   }))
 }
 
-function Palette({ onClose }: { onClose: () => void }) {
+export function CommandPalette({ onClose }: { onClose: () => void }) {
   const navigate = useNavigate()
   const { data: session } = useSession()
   const pg = usePgEndpoints()
@@ -141,19 +141,4 @@ function Palette({ onClose }: { onClose: () => void }) {
       </div>
     </div>
   )
-}
-
-export function useCommandPalette() {
-  const [open, setOpen] = useState(false)
-  useEffect(() => {
-    const onKey = (ev: KeyboardEvent) => {
-      if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === 'k') {
-        ev.preventDefault()
-        setOpen((o) => !o)
-      }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [])
-  return { open, setOpen, palette: open ? <Palette onClose={() => setOpen(false)} /> : null }
 }
