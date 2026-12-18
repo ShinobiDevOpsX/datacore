@@ -1,7 +1,7 @@
 /** Simple Redis users (Phase 19a): the same pattern as the PostgreSQL and ClickHouse Users tabs.
  * An access level, which keys and which pub/sub channels; the server turns it into ACL rules
  * and always takes administrative and dangerous commands away. */
-import { KeyRound, Pencil, Power, RefreshCw, Trash2, UserPlus } from 'lucide-react'
+import { KeyRound, Pencil, Power, RefreshCw, Save, Trash2, UserPlus } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardTitle } from '@/components/ui/card'
@@ -198,8 +198,8 @@ function AccessForm({ ep, user, onDone, onCancel }: { ep: RedisEndpoint; user?: 
       {change.isError && <ErrorText>{errorText(change.error)}</ErrorText>}
       <p className="text-xs text-muted-foreground">
         DataCore generates the password, sends Redis only its SHA-256 hash and shows it once. Administrative and dangerous commands
-        (CONFIG, ACL, FLUSHALL, KEYS and the like) are always taken away. Changes live in Redis&apos;s memory; if the server
-        loads users from an ACL file, save them there to survive a restart.
+        (CONFIG, ACL, FLUSHALL, KEYS and the like) are always taken away. Changes live in Redis&apos;s memory: use Save to ACL file
+        on the Users tab so they survive a restart.
       </p>
     </Card>
   )
@@ -258,7 +258,18 @@ function QuickActions({ ep, user, onDone }: { ep: RedisEndpoint; user: RedisUser
         disabled={change.isPending || user.needsSaferRules}
         onClick={() =>
           window.confirm(`Generate a new password for ${name}? The current one stops working for new connections.`) &&
-          change.mutate({ op: 'acl_rotate_password', params: { name } }, { onSuccess: (r) => r.password && setRotated(r.password) })
+          change.mutate(
+            {
+              op: 'acl_rotate_password',
+              params: { name, disconnect: window.confirm(`Also close ${name}'s open connections now?\n\nOK: close them. Cancel: leave them open.`) },
+            },
+            {
+              onSuccess: (r) => {
+                if (r.password) setRotated(r.password)
+                if (r.message) onDone(r.message)
+              },
+            },
+          )
         }
       >
         <KeyRound className="size-3.5" aria-hidden />
@@ -271,6 +282,27 @@ function QuickActions({ ep, user, onDone }: { ep: RedisEndpoint; user: RedisUser
       )}
       {change.isError && <ErrorText>{errorText(change.error)}</ErrorText>}
     </>
+  )
+}
+
+function SaveAcl({ ep, onDone }: { ep: RedisEndpoint; onDone: (m?: string) => void }) {
+  const save = useRedisChange(ep.id)
+  return (
+    <span className="inline-flex flex-col items-end gap-1">
+      <Button
+        variant="secondary"
+        disabled={save.isPending}
+        title="Writes the users in Redis's memory to the server's ACL file (ACL SAVE), so changes survive a restart."
+        onClick={() =>
+          window.confirm("Save all users to the server's ACL file? The file's current contents are replaced by the users Redis has in memory.") &&
+          save.mutate({ op: 'acl_save', params: {} }, { onSuccess: (r) => onDone(r.message) })
+        }
+      >
+        <Save className="size-4" aria-hidden />
+        Save to ACL file
+      </Button>
+      {save.isError && <ErrorText>{errorText(save.error)}</ErrorText>}
+    </span>
   )
 }
 
@@ -308,6 +340,7 @@ export function UsersTab({ ep }: { ep: RedisEndpoint }) {
               <RefreshCw className="size-4" aria-hidden />
               Refresh
             </Button>
+            {mayChange && query.data && <SaveAcl ep={ep} onDone={close} />}
             {mayChange && query.data && (
               <Button onClick={() => open({ kind: 'create' })}>
                 <UserPlus className="size-4" aria-hidden />

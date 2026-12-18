@@ -47,6 +47,7 @@ def make_celery() -> Celery:
             # SQL workspace queries may run for minutes: their own queue and worker (D-071).
             "datacore.sql.query": {"queue": "sql"},
             "datacore.sql.cancel": {"queue": "interactive"},
+            "datacore.sql.reap": {"queue": "interactive"},
             "datacore.transfer.run": {"queue": "transfer"},
             "datacore.transfer.preview": {"queue": "interactive"},
             "datacore.transfer.tables": {"queue": "interactive"},
@@ -75,6 +76,12 @@ def make_celery() -> Celery:
                 "schedule": 3600.0,
                 "args": [{"actor_kind": "system"}],
                 "options": {"expires": 3000.0},
+            },
+            "sql-stuck-queries": {
+                "task": "datacore.sql.reap",
+                "schedule": 600.0,
+                "args": [{"actor_kind": "system"}],
+                "options": {"expires": 540.0},
             },
             "sql-history-purge": {
                 "task": "datacore.sql.purge",

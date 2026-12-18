@@ -127,8 +127,10 @@ export function RoleActions({ endpointId, row }: { endpointId: string; row: Row 
           disabled={change.isPending}
           onClick={() => {
             const enable = !row.can_login
-            if (!enable && !window.confirm(`Disable login for ${name}? Existing sessions stay connected.`)) return
-            change.mutate({ op: 'set_login', params: { name, enabled: enable } })
+            if (enable) return change.mutate({ op: 'set_login', params: { name, enabled: true } })
+            if (!window.confirm(`Disable login for ${name}? It can't start new sessions.`)) return
+            const end = window.confirm(`Also end ${name}'s open sessions now?\n\nOK: end them. Cancel: leave them connected until they finish.`)
+            change.mutate({ op: 'set_login', params: { name, enabled: false, end_sessions: end } })
           }}
         >
           {row.can_login ? 'Disable login' : 'Enable login'}

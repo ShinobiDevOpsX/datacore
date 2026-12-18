@@ -325,6 +325,40 @@ def test_acl(engine: Any, clean: None, worker: None) -> None:  # noqa: F811
         r.unlink("app:x")
 
 
+def test_rotate_disconnect_and_acl_save(engine: Any, clean: None, worker: None) -> None:  # noqa: F811
+    """KI-052: a new password can close the user's connections. KI-051: ACL SAVE writes the
+    users to the server's ACL file (the test server loads its users from one)."""
+    r = _r()
+    _, email = make(engine, "admin")
+    try:
+        with Browser() as b:
+            signed_in(b, email)
+            ep = _ep(b)
+            change = _changer(b, ep)
+            pw = change("acl_create_user", name="dc_save", categories=["read", "connection"])[
+                "password"
+            ]
+            held = _r(username="dc_save", password=pw)
+            assert held.ping()
+            kept = change("acl_rotate_password", name="dc_save")
+            assert "stay open" in kept["message"] and held.ping()
+            res = change("acl_rotate_password", name="dc_save", disconnect=True)
+            assert "1 open connection(s) closed" in res["message"], res
+            with pytest.raises(redis.ConnectionError):
+                held.ping()
+            assert _r(username="dc_save", password=res["password"]).ping()
+
+            assert "ACL file" in change("acl_save")["message"]
+            r.acl_deluser("dc_save")  # gone from memory only...
+            r.execute_command("ACL", "LOAD")  # ...and back from the file
+            assert r.acl_getuser("dc_save") is not None
+        events = {(e.action, e.outcome) for e in _events(engine, ep)}
+        assert ("redis.acl_save", "success") in events
+    finally:
+        r.acl_deluser("dc_save")
+        r.execute_command("ACL", "SAVE")
+
+
 def test_acl_categories_never_reach_admin(
     engine: Any,  # noqa: F811
     clean: None,

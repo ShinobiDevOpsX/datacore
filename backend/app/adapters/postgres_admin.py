@@ -22,7 +22,7 @@ from typing import Annotated, Any, Literal
 
 import psycopg
 from psycopg import sql
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from app.adapters.base import ProbeError, Target, scrub
 from app.adapters.postgres_catalog import NAME_MAX, connect
@@ -75,6 +75,13 @@ class RoleName(_Params):
 class SetLogin(_Params):
     name: Name
     enabled: bool
+    end_sessions: bool = False  # when disabling: also end its open sessions (KI-037)
+
+    @model_validator(mode="after")
+    def _only_when_disabling(self) -> SetLogin:
+        if self.enabled and self.end_sessions:
+            raise ValueError("sessions are only ended when a login is disabled")
+        return self
 
 
 class Membership(_Params):
@@ -131,8 +138,37 @@ def validate(op: str, params: dict[str, Any]) -> _Params:
     try:
         return model.model_validate(params)
     except ValidationError as exc:
-        fields = sorted({".".join(str(p) for p in e["loc"]) or "request" for e in exc.errors()})
+        whole = [e["msg"].removeprefix("Value error, ") for e in exc.errors() if not e["loc"]]
+        if whole:
+            raise ProbeError(whole[0][:1].upper() + whole[0][1:] + ".") from None
+        fields = sorted({".".join(str(p) for p in e["loc"]) for e in exc.errors()})
         raise ProbeError(f"Invalid {', '.join(fields)}.") from None
+
+
+def _end_sessions(conn: psycopg.Connection[Any], name: str) -> str:
+    """Terminates the role's sessions on this server (not DataCore's own connection). Needs
+    superuser or pg_signal_backend: checked first, because PostgreSQL raises (and would undo
+    the disable) instead of skipping sessions it may not end. Targets are never superusers
+    (`changeable`)."""
+    may = conn.execute(
+        "SELECT rolsuper OR pg_has_role(current_user, 'pg_signal_backend', 'MEMBER') AS may"
+        " FROM pg_roles WHERE rolname = current_user"
+    ).fetchone()
+    if not (may and may["may"]):
+        row = conn.execute(
+            "SELECT count(*) AS n FROM pg_stat_activity WHERE usename = %s", (name,)
+        ).fetchone()
+        n = int(row["n"]) if row else 0
+        return (
+            f" Its {n} open session(s) were not ended: the management login needs"
+            " pg_signal_backend for that."
+        )
+    row = conn.execute(
+        "SELECT count(*) FILTER (WHERE pg_terminate_backend(pid)) AS ended"
+        " FROM pg_stat_activity WHERE usename = %s AND pid <> pg_backend_pid()",
+        (name,),
+    ).fetchone()
+    return f" {int(row['ended']) if row else 0} open session(s) ended."
 
 
 def generate_password() -> str:
@@ -302,6 +338,8 @@ def _apply(conn: psycopg.Connection[Any], guard: _Guard, op: str, p: _Params) ->
         )
         state = "enabled" if p.enabled else "disabled"
         note = "" if p.enabled else " Existing sessions stay connected until they end."
+        if p.end_sessions:
+            note = _end_sessions(conn, p.name)
         return {"message": f"Login {state} for {p.name}.{note}", "before": {"can_login": before}}
 
     if isinstance(p, RoleName):  # rotate_password

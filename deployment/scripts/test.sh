@@ -48,8 +48,9 @@ docker run -d --rm --name "$RUN_ID-pg17" --network "$RUN_ID" \
 docker run -d --rm --name "$RUN_ID-ch" --network "$RUN_ID" -e CLICKHOUSE_USER=probe \
   -e CLICKHOUSE_PASSWORD="$TPW" -e CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT=1 \
   clickhouse/clickhouse-server:26.5 >/dev/null
-docker run -d --rm --name "$RUN_ID-redis-auth" --network "$RUN_ID" redis:8-alpine \
-  redis-server --save '' --appendonly no --requirepass "$TPW" >/dev/null
+# Users come from an ACL file (the same default user as --requirepass), so ACL SAVE works (KI-051).
+docker run -d --rm --name "$RUN_ID-redis-auth" --network "$RUN_ID" redis:8-alpine sh -c \
+  "printf 'user default on >$TPW ~* &* +@all\\n' > /data/users.acl && exec redis-server --save '' --appendonly no --aclfile /data/users.acl" >/dev/null
 # Throwaway Prometheus (same version as the shared one) scraping only itself (Phase 12b).
 docker run -d --rm --name "$RUN_ID-prom" --network "$RUN_ID" prom/prometheus:v2.55.1 >/dev/null
 docker run -d --rm --name "$RUN_ID-redpanda" --network "$RUN_ID" redpandadata/redpanda:v25.1.2 \

@@ -145,6 +145,19 @@ def test_user_lifecycle_and_privileges(
         change("set_login", name=USER, enabled=True)
         assert _login_works(rotated)
 
+        # KI-037: disabling can also end the login's open sessions.
+        change("set_login", 400, name=USER, enabled=True, end_sessions=True)
+        session = psycopg.connect(
+            host=host("pg14"), user=USER, password=rotated, dbname="postgres", connect_timeout=3
+        )
+        msg = change("set_login", name=USER, enabled=False, end_sessions=True)["message"]
+        assert "1 open session(s) ended" in msg, msg
+        with pytest.raises(psycopg.OperationalError):
+            session.execute("SELECT 1")
+        session.close()
+        change("set_login", name=USER, enabled=True)
+        assert _login_works(rotated)
+
         # Membership in safe built-ins only.
         change("grant_membership", role="pg_monitor", member=USER)
         assert _has(f"SELECT pg_has_role('{USER}', 'pg_monitor', 'MEMBER')")

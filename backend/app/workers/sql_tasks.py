@@ -6,7 +6,8 @@
   are recorded in history and the audit log; the result goes back to the API and is never
   stored.
 - `datacore.sql.cancel` runs on the interactive queue and cancels the actor's own query.
-- `datacore.sql.purge` (scheduled, system actor) deletes history older than the retention."""
+- `datacore.sql.purge` (scheduled, system actor) deletes history older than the retention.
+- `datacore.sql.reap` (scheduled, system actor) marks queries whose worker died as failed."""
 
 from __future__ import annotations
 
@@ -351,6 +352,46 @@ class SqlPurgeTask(DataCoreTask):
         return {"deleted": n}
 
 
+# Queries time out after at most 300 s; one still "running" long after that lost its worker.
+STUCK_AFTER = timedelta(minutes=20)
+STUCK_ERROR = (
+    "The worker stopped before the query finished, so its result is unknown. DataCore marked"
+    " it failed after 20 minutes. Check the database before running a write again."
+)
+
+
+def mark_stuck(session: Any, now: datetime) -> int:
+    """Marks queries left "running" by a lost worker as failed (KI-060)."""
+    from sqlalchemy import update
+
+    from app.modules.sql.models import SqlQuery
+
+    res: Any = session.execute(
+        update(SqlQuery)
+        .where(SqlQuery.state == "running")
+        .where(SqlQuery.started_at < now - STUCK_AFTER)
+        .values(state="failed", finished_at=now, error=STUCK_ERROR)
+    )
+    session.commit()
+    return int(res.rowcount or 0)
+
+
+class SqlReapTask(DataCoreTask):
+    """Every 10 minutes: marks SQL queries whose worker died as failed (KI-060). System
+    actor only; changes DataCore's own history, never a managed database."""
+
+    name = "datacore.sql.reap"
+    required_permission = None
+    payload_model = SqlPurgePayload
+
+    def execute(self, payload: JobPayload) -> Any:
+        from app.core.db import sync_sessions
+
+        with sync_sessions()() as session:
+            return {"marked_failed": mark_stuck(session, datetime.now(UTC))}
+
+
 sql_query = celery_app.register_task(SqlQueryTask())
 sql_cancel = celery_app.register_task(SqlCancelTask())
 sql_purge = celery_app.register_task(SqlPurgeTask())
+sql_reap = celery_app.register_task(SqlReapTask())

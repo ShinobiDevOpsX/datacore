@@ -30,7 +30,7 @@ KIND_BY_OP: dict[str, dict[str, str]] = {
     },
     "redis": {
         "acl_create_user": _ACCESS, "acl_set_rules": _ACCESS, "acl_set_enabled": _ACCESS,
-        "acl_delete_user": _ACCESS, "acl_rotate_password": _CREDENTIAL,
+        "acl_delete_user": _ACCESS, "acl_rotate_password": _CREDENTIAL, "acl_save": _ACCESS,
     },
     "kafka": {
         "create_acl": _ACCESS, "delete_acl": _ACCESS, "delete_topic": "kafka_topic_delete",

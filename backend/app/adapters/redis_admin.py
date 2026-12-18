@@ -247,6 +247,14 @@ class AclEnable(AclName):
     enabled: bool
 
 
+class AclRotate(AclName):
+    disconnect: bool = False  # also close the user's open connections (KI-052)
+
+
+class AclSave(_Params):
+    """ACL SAVE: writes the users in memory to the server's ACL file (KI-051)."""
+
+
 class AclDelete(AclName):
     confirm: str = Field(max_length=128)
 
@@ -281,7 +289,8 @@ PARAMS: dict[str, type[_Params]] = {
     "acl_create_user": AclCreate,
     "acl_set_rules": AclSetRules,
     "acl_set_enabled": AclEnable,
-    "acl_rotate_password": AclName,
+    "acl_rotate_password": AclRotate,
+    "acl_save": AclSave,
     "acl_delete_user": AclDelete,
     "client_kill": ClientKill,
 }
@@ -290,6 +299,7 @@ _ACL = {
     "acl_set_rules",
     "acl_set_enabled",
     "acl_rotate_password",
+    "acl_save",
     "acl_delete_user",
 }
 PERMISSION = {
@@ -520,12 +530,36 @@ def _apply(c: Any, g: _Guard, op: str, p: _Params) -> dict[str, Any]:
             "message": msg + (f"; {dropped} connection(s) closed." if dropped else "."),
             "before": before,
         }
-    if isinstance(p, AclName):  # rotate password
+    if isinstance(p, AclSave):
+        import redis
+
+        try:
+            c.execute_command("ACL", "SAVE")
+        except redis.ResponseError as exc:
+            msg = str(exc)
+            if "not configured to use an ACL file" in msg:
+                raise ProbeError(
+                    "This server keeps its users in redis.conf, not an ACL file. DataCore doesn't"
+                    " rewrite redis.conf: copy the users there by hand (ACL LIST shows them), or"
+                    " switch the server to an ACL file (aclfile)."
+                ) from None
+            if "NOPERM" in msg or "no permissions" in msg.lower():
+                raise ProbeError(
+                    "The management login may not run ACL SAVE (it needs the acl|save command)."
+                ) from None
+            raise ProbeError(f"Redis refused ACL SAVE: {msg[:200]}") from None
+        return {"message": "Users saved to the server's ACL file; they now survive a restart."}
+    if isinstance(p, AclRotate):
         before = g.acl_user(p.name)
         password = generate_password()
         c.execute_command("ACL", "SETUSER", p.name, "resetpass", _hash(password))
+        if p.disconnect:
+            dropped = int(c.execute_command("CLIENT", "KILL", "USER", p.name) or 0)
+            note = f"{dropped} open connection(s) closed."
+        else:
+            note = "existing connections stay open."
         return {
-            "message": f"New password for {p.name}; existing connections stay open.",
+            "message": f"New password for {p.name}; {note}",
             "password": password,
             "before": before,
         }

@@ -1,6 +1,6 @@
 # DataCore — Build Status
 
-_Last updated: 2026-12-17_
+_Last updated: 2026-12-18_
 
 Phases come from [SPEC.md §11](SPEC.md#11-development-roadmap). Security rules in [SEC.md](SEC.md) are mandatory in every phase. A phase needs tests, documentation, the SEC.md §12 checklist and owner acceptance before the next one starts.
 
@@ -50,6 +50,9 @@ Phases come from [SPEC.md §11](SPEC.md#11-development-roadmap). Security rules 
 | 17b | Simple ClickHouse users: same Users tab, read-only/read-write/custom on one or all databases (`db.*`, future tables included), edit as a previewed diff, delete with typed confirmation (D-125) | ✅ Accepted (D-126) |
 | 18a | Dark theme and visual refresh: dark default with light/system switch, grouped sidebar, ⌘K jump list, refreshed cards, tables, badges, buttons, inputs and tabs, charts and SQL editor follow the theme (D-129) | ✅ Accepted (D-130) |
 | 18b | Overview dashboard: figures, environment cards with endpoint health, needs attention, recent activity, from existing server-filtered APIs (D-131) | ✅ Accepted (D-132) |
+| 19a | Redis simple users: Users tab, three access levels, key and channel patterns, typed delete (D-141) | ✅ Complete: owner accepted 2026-12-18 (D-142) |
+| 19b | Kafka / Redpanda users: SCRAM logins, access presets, Admin-set superusers list (D-143) | ✅ Complete: owner accepted 2026-12-18 (D-144) |
+| 20 | Fix-up batch: Redis Save to ACL file, new password and disconnect, end PostgreSQL sessions on Disable login, SQL stuck-query reaper (D-145) | ✅ Complete: owner accepted 2026-12-18 (D-146) |
 
 ## Phase 0 completion checklist
 - [x] Repository inspected (it was empty apart from the project brief)
@@ -951,4 +954,24 @@ All findings from the 2026-12-18 audit are now closed (KI-147 mitigated; its ful
 | Frontend lint, build | 0 warnings |
 | Browser, throwaway stack (`dc19b-demo`) with throwaway Kafka SCRAM and Redpanda brokers | Kafka Users tab without a superusers list: note shown, no Create button. Saved `User:ANONYMOUS probe` in the endpoint form (stored as `ANONYMOUS`, `probe`). Created `orders-svc` as consumer of `orders.` / group `orders-`: Kafka's own tools could read `orders.*` with group `orders-a` and only saw `orders.*`; writing, creating topics and reading `payments` were refused. Add access (producer on `orders.out`), new password: old one refused, new one wrote to `orders.out`. Typed delete: login refused, no ACLs left. Redpanda: created `rp-reader` with a consumer preset (visible in `rpk security user list`). Audit had all changes and no passwords. Found and fixed during checks: Kafka's hidden `super.users` was read as "no superusers" (allowed creating `ANONYMOUS`); ordinary users failed the login check |
 
-19b accepted (D-144). Phase 19 complete; 19a and 19b not yet committed.
+19b accepted (D-144). Phase 19 complete; committed as e6a213e.
+
+## Phase 20: Fix-up batch (2026-12-18, D-145)
+
+- [x] KI-051: Redis Users tab has Save to ACL file (`ACL SAVE`, `redis.acl.manage`, access_change approval). Servers without an ACL file get a clear refusal (KI-157).
+- [x] KI-052: Redis New password asks whether to close the user's open connections (`CLIENT KILL USER`).
+- [x] KI-037: PostgreSQL Disable login asks whether to end the role's open sessions. DataCore checks `pg_signal_backend` first and otherwise says how many stay (KI-158).
+- [x] KI-060: `datacore.sql.reap` (scheduler, every 10 minutes) marks SQL queries running for over 20 minutes as failed, with a note to check the database.
+- [x] PostgreSQL request errors show whole-request rules instead of "Invalid request".
+
+### Test results
+| Check | Result |
+|---|---|
+| `tests/unit/test_fixups_20.py` | 5 passed: end_sessions only when disabling, rotate/save params, permissions, approval kind, ACL SAVE refusals explained, stuck-query update |
+| `test_redis_admin.py::test_rotate_disconnect_and_acl_save` (test Redis now loads users from an ACL file) | new password keeps or closes connections; ACL SAVE then ACL LOAD restores the user; audited |
+| `test_postgres_admin.py::test_user_lifecycle_and_privileges` | end_sessions refused when enabling; disable with end_sessions ends the open session |
+| Backend suite (`test.sh --backend-only`) | 366 passed; ruff, mypy, alembic check clean |
+| Unit, ruff, mypy; frontend lint, build | 171 passed; clean; 0 warnings |
+| Browser, throwaway stack (`dc20-demo`) with throwaway Redis 7 (ACL file) and PostgreSQL 17 | Redis: New password with disconnect closed the held connection (1 → 0); without it, kept open. Save to ACL file replaced the old password in the file; old password fails after ACL LOAD. PostgreSQL: Disable login with end sessions, login off and the held session ended (1 → 0). Reaper: an hour-old "running" query marked failed, a 2-minute-old one left alone. Audit rows complete, no passwords |
+
+Phase 20 accepted (D-146).
