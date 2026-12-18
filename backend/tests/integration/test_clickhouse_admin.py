@@ -225,6 +225,55 @@ def test_access_management(
         assert blocked.before is not None and "host_ip" in blocked.before
 
 
+def test_admin_through_roles_is_protected(
+    engine: Any,  # noqa: F811
+    sample: None,  # noqa: F811
+    clean: None,
+    worker: None,
+) -> None:
+    """KI-141: administrative rights held through a chain of roles protect the user, and a
+    role that leads to them can't be handed out."""
+    c = _ch()
+    for stmt in (
+        "DROP USER IF EXISTS dc_ops",
+        "DROP USER IF EXISTS dc_app",
+        "DROP ROLE IF EXISTS dc_wrapper",
+        "CREATE ROLE dc_wrapper",
+        "GRANT dc_admins TO dc_wrapper",
+        "CREATE USER dc_ops IDENTIFIED WITH sha256_password BY 'x-Unused-1'",
+        "GRANT dc_wrapper TO dc_ops",
+        "CREATE USER dc_app IDENTIFIED WITH sha256_password BY 'x-Unused-2'",
+    ):
+        c.command(stmt)
+    c.close()
+    _, email = make(engine, "admin")
+    try:
+        with Browser() as b:
+            signed_in(b, email)
+            url = f"/api/endpoints/{_endpoint_with_login(b)['id']}/clickhouse/changes"
+
+            def error(op: str, **params: Any) -> str:
+                res = b.post(f"{url}/{op}", {"params": params})
+                assert res.status_code == 400, res.text
+                return str(res.json()["error"]["message"])
+
+            assert "administrative rights" in error("rotate_password", name="dc_ops")
+            assert "administrative rights" in error("set_login", name="dc_ops", enabled=False)
+            assert "administrative rights" in error(
+                "grant_role", role="dc_wrapper", member="dc_app"
+            )
+            assert "administrative rights" in error(
+                "create_user", name="dc_x", roles=["dc_wrapper"]
+            )
+        assert _scalar("SELECT count() FROM system.role_grants WHERE user_name = 'dc_app'") == 0
+    finally:
+        c = _ch()
+        for stmt in ("DROP USER IF EXISTS dc_ops", "DROP USER IF EXISTS dc_app"):
+            c.command(stmt)
+        c.command("DROP ROLE IF EXISTS dc_wrapper")
+        c.close()
+
+
 def test_ttl(engine: Any, sample: None, worker: None) -> None:  # noqa: F811
     _, email = make(engine, "admin")
     with Browser() as b:

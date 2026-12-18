@@ -36,10 +36,10 @@ from webauthn.helpers.structs import (
 
 from app.auth import totp
 from app.auth.mfa_models import MfaRecoveryCode, MfaTotp, WebAuthnCredential
-from app.auth.passwords import verify_password
-from app.auth.service import Principal, has_mfa_method
+from app.auth.service import Principal, check_current_password, has_mfa_method
 from app.core.config import Settings
 from app.core.crypto import DecryptionError, decrypt, encrypt, keyed_hash
+from app.modules.access.service import mfa_required_for
 from app.modules.audit.service import AuditInput, arecord_event
 from app.modules.employees.models import Employee
 
@@ -167,7 +167,8 @@ async def check_totp(
 ) -> bool:
     """Verifies a code against the confirmed secret (or the pending one when confirming).
     Marks the step used on success. Does not commit."""
-    row = await db.get(MfaTotp, emp.id)
+    # Locked: two parallel checks of one code must not both succeed (KI-149).
+    row = await db.get(MfaTotp, emp.id, with_for_update=True)
     if row is None or (row.confirmed_at is None) != confirming:
         return False
     step = totp.verify(_secret(settings, row), code, last_step=row.last_used_step)
@@ -398,7 +399,7 @@ async def remove_method(
     """Removes the authenticator app or one passkey after re-checking the password.
     Refuses to remove the last method while policy requires MFA. Commits."""
     emp = principal.employee
-    if not verify_password(emp.password_hash, password):
+    if not await check_current_password(db, settings, emp, password):
         await audit(db, principal, "auth.mfa.remove", "denied", reason="bad_password")
         await db.commit()
         raise MfaError("Password is incorrect.")
@@ -422,7 +423,8 @@ async def remove_method(
         what = {"method": "passkey", "name": cred.name}
     await db.flush()
     if not await has_mfa_method(db, emp.id):
-        if settings.mfa_required:
+        # The organization's policy or any of the employee's roles (KI-150).
+        if await mfa_required_for(db, settings, emp.id):
             await db.rollback()
             raise MfaError("You can't remove your last sign-in method while MFA is required.")
         await db.execute(delete(MfaRecoveryCode).where(MfaRecoveryCode.employee_id == emp.id))

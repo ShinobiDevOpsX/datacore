@@ -7,22 +7,26 @@ import { useSession } from '@/features/auth/useSession'
 import { errorText } from '@/features/employees/errors'
 import { useCreateEnvironment, useEnvironments } from '@/features/environments/api'
 import { EnvBadges } from '@/features/environments/badges'
+import { SecretScopeFields } from '@/features/environments/SecretLocation'
+import { emptyScope, scopeFilled } from '@/features/environments/secretScope'
 
 function CreateEnvironment() {
   const create = useCreateEnvironment()
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
   const [prod, setProd] = useState(false)
+  const [scope, setScope] = useState(emptyScope)
 
   function onSubmit(e: FormEvent) {
     e.preventDefault()
     create.mutate(
-      { name, description, is_production: prod },
+      { name, description, is_production: prod, ...(scopeFilled(scope) && { secret_scope: scope }) },
       {
         onSuccess: () => {
           setName('')
           setDescription('')
           setProd(false)
+          setScope(emptyScope())
         },
       },
     )
@@ -47,6 +51,14 @@ function CreateEnvironment() {
           Add
         </Button>
       </form>
+      <details className="text-sm">
+        <summary className="cursor-pointer text-muted-foreground">
+          Secret location (where this environment's endpoint passwords live in Infisical)
+        </summary>
+        <div className="mt-3">
+          <SecretScopeFields value={scope} onChange={setScope} idPrefix="new-scope" />
+        </div>
+      </details>
       {create.isError && <ErrorText>{errorText(create.error)}</ErrorText>}
     </Card>
   )
@@ -71,7 +83,11 @@ export function EnvironmentsPage() {
       {envs.isError && <ErrorText>{errorText(envs.error)}</ErrorText>}
       {envs.data?.length === 0 && (
         <Card>
-          <CardDescription>No environments are shared with you yet. Ask an administrator for access.</CardDescription>
+          <CardDescription>
+            {canCreate
+              ? 'No environments yet. Create your first one above, for example Staging or Production.'
+              : 'No environments are shared with you yet. Ask an administrator for access.'}
+          </CardDescription>
         </Card>
       )}
       <div className="grid gap-3 sm:grid-cols-2">

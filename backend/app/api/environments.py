@@ -7,10 +7,10 @@ from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, HTTPException, Response, status
 from pydantic import BaseModel, Field
 
-from app.auth.deps import DbDep, PrincipalDep
+from app.auth.deps import DbDep, PrincipalDep, SettingsDep
 from app.core.logging import request_id_var
 from app.modules.environments import service as envs
 from app.modules.environments.models import Cluster, Endpoint, Environment
@@ -70,12 +70,22 @@ class ClusterOut(BaseModel):
     endpoints: list[EndpointOut]
 
 
+class SecretScope(BaseModel):
+    project: str = Field(min_length=1, max_length=128)
+    environment: str = Field(min_length=1, max_length=64)
+    path: str = Field(default="/", min_length=1, max_length=512)
+
+
 class EnvironmentOut(BaseModel):
     id: UUID
     name: str
     slug: str
     description: str
     is_production: bool
+    # Shown to people who manage the environment or its connections; a location, never a value.
+    secret_scope: SecretScope | None = None
+    # Only organization-wide environment managers may set it (KI-139).
+    can_set_secret_scope: bool = False
     status: str
     sort_order: int
     can_manage: bool
@@ -95,6 +105,7 @@ class EnvironmentIn(BaseModel):
     description: str = Field(default="", max_length=2000)
     is_production: bool = False
     sort_order: int = Field(default=100, ge=0, le=10000)
+    secret_scope: SecretScope | None = None
 
 
 class EnvironmentPatch(BaseModel):
@@ -103,6 +114,7 @@ class EnvironmentPatch(BaseModel):
     description: str | None = Field(default=None, max_length=2000)
     is_production: bool | None = None
     sort_order: int | None = Field(default=None, ge=0, le=10000)
+    secret_scope: SecretScope | None = None
 
 
 class StatusIn(BaseModel):
@@ -225,6 +237,8 @@ def _env_fields(v: envs.EnvironmentView) -> dict[str, Any]:
         "is_production": e.is_production,
         "status": e.status,
         "sort_order": e.sort_order,
+        "secret_scope": e.secret_scope if v.can_see_secret_scope else None,
+        "can_set_secret_scope": v.can_set_secret_scope,
         "can_manage": v.can_manage,
         "can_add_clusters": v.can_add_clusters,
         "cluster_count": v.cluster_count,
@@ -388,3 +402,98 @@ async def _job(db: DbDep, principal: PrincipalDep, job_id: UUID) -> JobOut:
 @router.get("/jobs/{job_id}", response_model=JobOut)
 async def get_job(job_id: UUID, principal: PrincipalDep, db: DbDep) -> JobOut:
     return await _job(db, principal, job_id)
+
+
+# ---- Permanent deletion (D-135) ------------------------------------------------------
+
+
+class DeletePreviewOut(BaseModel):
+    name: str
+    is_production: bool
+    approval: str  # none | single | dual
+    clusters: int
+    endpoints: int
+    transfers: int
+    transfers_shared: int
+    sql_queries: int
+    migration_stages: int
+    migration_runs: int
+    retention_policies: int
+    access_grants: int
+    running: list[str]
+
+
+class DeleteIn(BaseModel):
+    confirm: str = Field(max_length=100)
+    reason: str | None = Field(default=None, max_length=2000)
+    approval_id: UUID | None = None
+
+
+@router.get("/environments/{env_id}/delete-preview", response_model=DeletePreviewOut)
+async def delete_preview(env_id: UUID, principal: PrincipalDep, db: DbDep) -> DeletePreviewOut:
+    from app.modules.approvals import service as approvals
+    from app.modules.environments import deletion
+
+    env = await _call(deletion.load_for_delete(db, principal.actor, env_id))
+    found = await deletion.impact(db, env)
+    mode = await approvals.mode_for(db, env, deletion.KIND)
+    out = DeletePreviewOut(
+        name=env.name, is_production=env.is_production, approval=mode, **found.__dict__
+    )
+    await db.rollback()  # releases the row lock
+    return out
+
+
+@router.post("/environments/{env_id}/delete")
+async def delete_environment(
+    env_id: UUID,
+    body: DeleteIn,
+    principal: PrincipalDep,
+    db: DbDep,
+    settings: SettingsDep,
+    response: Response,
+) -> dict[str, Any]:
+    """Deletes the environment and everything in it. Needs organization-level
+    environment.manage, the typed name and, where the environment's policy asks, an
+    approval bound to exactly this deletion (production: dual by default)."""
+    from app.api.engines import approval_gate, refused
+    from app.modules.approvals import service as approvals
+    from app.modules.environments import deletion
+
+    env = await _call(deletion.load_for_delete(db, principal.actor, env_id))
+    try:
+        deletion.check_confirmation(env, body.confirm)
+    except envs.Refused as exc:
+        raise refused(exc.message) from None
+    found = await deletion.impact(db, env)
+    name = env.name
+    if found.running:
+        raise refused(
+            f"Wait for, or cancel, what is running in {name} first: {', '.join(found.running)}."
+        )
+    plan = deletion.plan(env)
+    gate = await approval_gate(
+        db, principal.actor, settings, response,
+        env=env, endpoint_id=None, kind=deletion.KIND, plan=plan,
+        target=f"environment:{env.id}",
+        summary=f"Delete environment {env.name} and everything in it"
+        f" ({found.clusters} cluster(s), {found.endpoints} endpoint(s))",
+        reason=body.reason, approval_id=body.approval_id, release=False,
+    )  # fmt: skip
+    if isinstance(gate, dict):
+        return gate  # approval requested; nothing deleted
+    if gate is not None:
+        try:
+            await approvals.aconsume(
+                db, principal.actor, gate, kind=deletion.KIND, environment_id=env.id,
+                endpoint_id=None, plan=plan,
+            )  # fmt: skip
+        except approvals.ApprovalError as exc:
+            raise refused(exc.message) from None
+    await _call(
+        deletion.delete_environment(
+            db, principal.actor, env, found, approval_ref=str(gate) if gate else None
+        )
+    )
+    await db.commit()
+    return {"deleted": True, "message": f"{name} was deleted."}

@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.mfa_models import MfaRecoveryCode, MfaTotp, WebAuthnCredential
 from app.auth.models import AuthSession
-from app.auth.passwords import check_policy, hash_password, verify_password
+from app.auth.passwords import check_policy, hash_password
 from app.auth.tokens import hash_token, new_session_token
 from app.core.config import Settings
 from app.core.mail import mail_configured, send_mail
@@ -189,6 +189,17 @@ async def _find_token(
     return None if row is None else (row[0], row[1])
 
 
+OUTRANKED = (
+    "This employee holds permissions you don't. Ask someone who holds at least the same"
+    " access to do this."
+)
+
+
+async def _require_outranks(db: AsyncSession, actor: Actor, emp: Employee) -> None:
+    if not await access.holds_everything_of(db, actor, emp.id):
+        raise EmployeeError(OUTRANKED)
+
+
 def _link(settings: Settings, path: str, raw: str) -> str:
     # Token in the URL fragment: browsers never send it to servers or in Referer headers.
     return f"{settings.public_base_url.rstrip('/')}/{path}#token={raw}"
@@ -265,6 +276,7 @@ async def resend_invite(
     emp = await get_employee(db, employee_id)
     if emp.status != "invited":
         raise EmployeeError("Only pending invitations can be resent.")
+    await _require_outranks(db, actor, emp)
     await _invalidate_tokens(db, emp.id, "invite")
     raw = _new_token(db, emp, "invite", timedelta(hours=settings.invite_valid_hours), actor.id)
     await _audit(db, actor, "employee.invite_resent", emp)
@@ -343,6 +355,7 @@ async def issue_reset(
         raise EmployeeError("Use 'change password' for your own account.")
     if emp.status != "active":
         raise EmployeeError("Only active employees can reset a password.")
+    await _require_outranks(db, actor, emp)
     await _invalidate_tokens(db, emp.id, "reset")
     raw = _new_token(db, emp, "reset", timedelta(minutes=settings.reset_valid_minutes), actor.id)
     await _audit(
@@ -381,9 +394,11 @@ async def complete_reset(db: AsyncSession, raw: str, password: str) -> Employee:
 
 
 async def change_password(
-    db: AsyncSession, emp: Employee, session_id: UUID, current: str, new: str
+    db: AsyncSession, settings: Settings, emp: Employee, session_id: UUID, current: str, new: str
 ) -> None:
-    if not verify_password(emp.password_hash, current):
+    from app.auth.service import check_current_password
+
+    if not await check_current_password(db, settings, emp, current):
         await _audit(
             db, _actor_of(emp), "auth.password_change", emp, "denied", reason="bad_password"
         )
@@ -467,6 +482,7 @@ async def reset_mfa(db: AsyncSession, actor: Actor, employee_id: UUID) -> Employ
     emp = await get_employee(db, employee_id)
     if actor.id == emp.id:
         raise EmployeeError("You can't reset your own MFA. Ask another administrator.")
+    await _require_outranks(db, actor, emp)
     for model in (MfaTotp, WebAuthnCredential, MfaRecoveryCode):
         await db.execute(delete(model).where(model.employee_id == emp.id))
     revoked = await revoke_sessions(db, emp.id, "mfa_reset")

@@ -127,6 +127,15 @@ echo "readiness via proxy: ok"
 [[ "$(curl -s -o /dev/null -w '%{http_code}' $WEB/environments)" == 200 ]] \
   || { echo "SPA route failed"; exit 1; }
 echo "SPA routing: ok"
+# Security headers on every kind of response: the app page, a static asset, the API (KI-152).
+asset="$(curl -fsS $WEB/ | grep -oE '/assets/[^"]+\.js' | head -1)"
+for path in /environments "$asset" /api/health/live; do
+  h="$(curl -sSI "$WEB$path" | tr -d '\r')"
+  for name in X-Content-Type-Options X-Frame-Options Referrer-Policy Permissions-Policy Content-Security-Policy; do
+    printf '%s' "$h" | grep -qi "^$name:" || { echo "headers: $name missing on $path"; exit 1; }
+  done
+done
+echo "security headers: on pages, assets and API responses"
 read -r ok_id deny_id < <("${COMPOSE[@]}" exec -T api python - <<'PY2'
 import uuid
 from app.workers.tasks import ping
@@ -187,20 +196,17 @@ printf '%s' "$inv" | grep -q '"delivered":true,"link":null' || { echo "invite: n
 timeout 15 sh -c "until curl -fsS '$MAIL/api/v1/search?query=to:$INVITEE' | grep -q '\"messages_count\":1'; do sleep 1; done" \
   || { echo "invite: email not received by Mailpit"; exit 1; }
 echo "rbac E2E: admin listed employees, invitation emailed via SMTP (Mailpit)"
-# Environments: the seeded records are data the admin sees; an environment, cluster and
-# endpoint can be added through nginx, and no secret value is ever part of the payload.
-envs="$(curl -fsS -H "cookie: $cookie" $WEB/api/environments)"
-for slug in staging uat production data-production; do
-  printf '%s' "$envs" | grep -q "\"slug\":\"$slug\"" || { echo "env: seeded $slug missing"; exit 1; }
-done
+# Environments: an environment (with its secret location), cluster and endpoint can be
+# added through nginx, and no secret value is ever part of the payload. It is deleted again
+# at the end of these checks (D-135).
 post() { curl -fsS -H "cookie: $cookie" -H "x-csrf-token: $csrf" -H 'content-type: application/json' -d "$2" "$WEB/api$1"; }
-env_id="$(post /environments "{\"name\":\"E2E $RUN_ID\"}" | sed -E 's/^\{"id":"([^"]+)".*/\1/')"
+env_id="$(post /environments "{\"name\":\"E2E $RUN_ID\",\"secret_scope\":{\"project\":\"datacore\",\"environment\":\"dev\",\"path\":\"/\"}}" | sed -E 's/^\{"id":"([^"]+)".*/\1/')"
 cl_id="$(post "/environments/$env_id/clusters" '{"name":"pg","engine":"postgresql"}' \
   | grep -o '"clusters":\[{"id":"[^"]*"' | sed -E 's/.*"id":"([^"]+)"/\1/')"
 ep_json="$(post "/clusters/$cl_id/endpoints" '{"name":"primary","host":"db.example.internal","port":5432,"secret_ref":{"project":"datacore","environment":"dev","path":"/pg","key":"PASSWORD"}}')"
 printf '%s' "$ep_json" | grep -q '"health_status":"unknown"' || { echo "env: endpoint not created"; exit 1; }
 ep_id="$(printf '%s' "$ep_json" | grep -o '"endpoints":\[{"id":"[^"]*"' | sed -E 's/.*"id":"([^"]+)"/\1/')"
-echo "environments E2E: seeded environments listed; environment, cluster and endpoint added"
+echo "environments E2E: environment, cluster and endpoint added"
 # Connection test through the real worker: the dev allowlist is empty, so the worker must
 # refuse to connect and record why (D-042), and the API process never connects itself.
 job_id="$(post "/endpoints/$ep_id/test" '' | sed -E 's/^\{"id":"([^"]+)".*/\1/')"
@@ -316,6 +322,11 @@ r="$(curl -sS -w '\n%{http_code}' -H "cookie: $cookie" -H "x-csrf-token: $csrf" 
   -d '{"plan":'"$tplan"',"plan_token":"1.x"}' $WEB/api/transfers)"
 printf '%s' "$r" | tail -1 | grep -qx 400 || { echo "transfer: start without a preview not refused: $r"; exit 1; }
 echo "transfer E2E: preview went through the worker; start refused without a preview token"
+post "/environments/$env_id/delete" "{\"confirm\":\"E2E $RUN_ID\"}" | grep -q '"deleted":true' \
+  || { echo "env: delete failed"; exit 1; }
+[[ "$(code -H "cookie: $cookie" "$WEB/api/environments/$env_id")" == 404 ]] \
+  || { echo "env: deleted environment still there"; exit 1; }
+echo "environments E2E: the test environment and everything in it deleted"
 [[ "$(code -X POST -H "cookie: $cookie" $WEB/api/auth/logout)" == 403 ]] \
   || { echo "auth: logout without CSRF was not rejected"; exit 1; }
 [[ "$(code -X POST -H "cookie: $cookie" -H "x-csrf-token: $csrf" $WEB/api/auth/logout)" == 204 ]] \

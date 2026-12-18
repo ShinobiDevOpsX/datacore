@@ -55,6 +55,31 @@ def is_fully_authenticated(settings: Settings, session: AuthSession) -> bool:
     return session.mfa_state == "optional" and not settings.mfa_required
 
 
+async def check_current_password(
+    db: AsyncSession, settings: Settings, emp: Employee, password: str
+) -> bool:
+    """Re-checks a signed-in employee's password before a sensitive account change (KI-151).
+    Wrong answers count towards the same lockout as sign-in; reaching it locks the account
+    and ends all of its sessions, and nothing is checked while it is locked. Does not
+    commit: the caller commits after recording the outcome."""
+    now = _now()
+    if emp.locked_until and emp.locked_until > now:
+        return False
+    if verify_password(emp.password_hash, password):
+        emp.failed_login_count = 0
+        return True
+    emp.failed_login_count += 1
+    if emp.failed_login_count >= settings.lockout_threshold:
+        emp.locked_until = now + timedelta(minutes=settings.lockout_minutes)
+        emp.failed_login_count = 0
+        await db.execute(
+            update(AuthSession)
+            .where(AuthSession.employee_id == emp.id, AuthSession.revoked_at.is_(None))
+            .values(revoked_at=now, revoked_reason="password_guessing")
+        )
+    return False
+
+
 async def has_mfa_method(db: AsyncSession, employee_id: UUID) -> bool:
     """A confirmed authenticator app or at least one passkey. Recovery codes are only a
     backup and don't count."""

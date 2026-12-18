@@ -26,8 +26,13 @@ def _ok(r: Any, code: int = 200) -> Any:
     return r.json()
 
 
+# Where test endpoint secrets live (KI-139): every test environment allows the dev folder.
+DEV_SCOPE = {"project": "datacore", "environment": "dev", "path": "/"}
+
+
 def _env(b: Browser, **extra: Any) -> dict[str, Any]:
-    return _ok(b.post("/api/environments", {"name": _uniq("Env"), **extra}), 201)
+    body = {"name": _uniq("Env"), "secret_scope": DEV_SCOPE, **extra}
+    return _ok(b.post("/api/environments", body), 201)
 
 
 def _cluster(b: Browser, env_id: str, engine_: str = "postgresql") -> dict[str, Any]:
@@ -52,12 +57,14 @@ def _endpoint(b: Browser, cluster_id: str, **extra: Any) -> dict[str, Any]:
     return next(e for e in cluster["endpoints"] if e["name"] == body["name"])
 
 
-def test_seeded_environments_and_roles_match_catalog(engine: Any) -> None:  # noqa: F811
+def test_no_seeded_environments_and_roles_match_catalog(engine: Any) -> None:  # noqa: F811
     with Session(engine) as s:
-        slugs = set(s.execute(select(Environment.slug)).scalars())
-        assert {"staging", "uat", "production", "data-production"} <= slugs
-        prod = s.execute(select(Environment).where(Environment.slug == "production")).scalar_one()
-        assert prod.is_production
+        # New installs seed no environments (D-135); tests create their own.
+        assert not s.execute(
+            select(Environment.slug).where(
+                Environment.slug.in_(("staging", "uat", "production", "data-production"))
+            )
+        ).first()
         for key, (_, _, perms, _) in BUILTIN_ROLES.items():
             db_perms = set(
                 s.execute(

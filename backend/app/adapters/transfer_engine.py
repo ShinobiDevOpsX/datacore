@@ -24,6 +24,7 @@ copies between PostgreSQL and ClickHouse through a fixed type mapping."""
 
 from __future__ import annotations
 
+import hashlib
 import re
 import time
 from collections.abc import Callable
@@ -31,7 +32,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from app.adapters.base import ProbeError
-from app.adapters.sql_workspace import CH_EXTERNAL_FUNCTIONS, CH_FORBIDDEN_WORDS, check_query, words
+from app.adapters.sql_workspace import CH_FORBIDDEN_WORDS, check_query, external_call, words
 
 PG_KINDS = {
     "r": "table",
@@ -97,10 +98,9 @@ def check_filter(where: str, engine: str) -> None:
     for w in words(where, engine):
         if not pg and w.text in CH_FORBIDDEN_WORDS:
             raise ProbeError(f"{w.text} isn't allowed in a row filter.")
-        if not pg and w.next_char == "(" and w.text.lower() in CH_EXTERNAL_FUNCTIONS:
-            raise ProbeError(
-                f"The {w.text.lower()}() table function isn't allowed in a row filter."
-            )
+    if fn := external_call(where, engine):
+        raise ProbeError(f"{fn}() reaches outside the server and isn't allowed in a row filter.")
+
     check_query(f"SELECT 1 WHERE {where}", engine)
 
 
@@ -888,7 +888,10 @@ class PgEngine:
 
         ident = self.ident(spec)
         tcols = sql.SQL(", ").join(map(sql.Identifier, targets))
-        stage = sql.Identifier(f"dc_stage_{spec.name}"[:63])
+        # One staging table per destination table: same-named tables in two schemas must
+        # not share one (KI-154).
+        key = hashlib.sha256(f"{self.schema_of(spec)}.{spec.name}".encode()).hexdigest()[:16]
+        stage = sql.Identifier(f"dc_stage_{key}")
         try:
             with self.tgt.cursor() as tc:
                 if truncate_first:

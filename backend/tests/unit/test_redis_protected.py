@@ -16,3 +16,17 @@ def test_admin_rules_are_protected() -> None:
         assert protected_reason("dc_root", user, set()) == "administrative rights"
     assert protected_reason("dc_root", {"flags": ["allcommands"]}, set()) is not None
     assert protected_reason("dc_root", {"commands": ["+flushall"]}, set()) is not None
+
+
+def test_users_made_before_ki142_can_be_repaired() -> None:
+    """A user made only of DataCore categories but without the safety rules isn't locked:
+    its rules can be saved again (KI-142)."""
+    from app.adapters.redis_admin import _acl_view, needs_safer_rules
+
+    old = {"flags": ["on"], "categories": ["-@all", "+@read"], "commands": [], "keys": ["~a:*"]}
+    assert protected_reason("dc_app", old, set()) is None
+    assert needs_safer_rules(_acl_view(old))
+    safe = {**old, "categories": ["-@all", "+@read", "-@admin", "-@dangerous"]}
+    assert not needs_safer_rules(_acl_view(safe))
+    custom = {**old, "categories": ["+@slow"], "commands": ["+get"]}
+    assert protected_reason("ops", custom, set()) == "administrative rights"

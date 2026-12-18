@@ -863,3 +863,52 @@ Checklist:
 - [x] Monitoring stays the detailed page. The ⌘K hook moved to `layouts/useCommandPalette.ts` (oxlint fast-refresh warning).
 
 Tests: `tests/integration/test_overview_sources.py` (a viewer scoped to one environment gets only that environment from every dashboard source, no queue/worker data, 403 on audit). Backend suite 303 passed. The audit-event helpers in the Redis and ClickHouse tests now order by id: an unordered query made `test_redis_admin` pick the wrong event once the new test added rows (test bug, not a product bug). Frontend lint (0 warnings) and build pass. Browser check on staging in dark and light.
+
+## Security audit and high-severity fixes (2026-12-18, D-133)
+
+Audit: four focused code reviews (auth and sessions, authorization and workers, engine adapters, frontend and deployment) plus the full `test.sh` run with gitleaks, Trivy and Syft. 16 findings verified against the code and recorded as KI-139 to KI-154. Scanner settings now skip the git-ignored `deployment/secrets/` and untracked hidden folders (local worktree copies).
+
+Fixed (high):
+- [x] KI-139: environment secret location (`environment.secret_scope`, migration 0030); endpoint secret references bound to it on save and in the worker (`connectivity.build_target`); UI on the environment page and the create form.
+- [x] KI-140: PostgreSQL guard and Users tab treat inherited admin membership as privileged (`postgres_admin.INHERITS_ADMIN`).
+- [x] KI-141: ClickHouse guard follows nested role grants.
+- [x] KI-142: Redis rule sets end with `-@admin -@dangerous`; pre-fix DataCore users flagged "Re-save rules" and repairable.
+
+Tests: new `test_secret_scope.py`, inherited-membership test (PostgreSQL 14 and 17), ClickHouse role-chain test, Redis category test and unit checks. Backend suite 310 passed; frontend lint (0 warnings) and build pass. Checked on staging: Staging's location was set by the migration and all four endpoints pass a connection test.
+
+Still open from the audit: medium KI-143 to KI-147, low KI-148 to KI-154.
+
+## Environment delete and empty new installs (2026-12-18, D-135)
+
+- [x] `modules/environments/deletion.py`: impact preview, running-work check, one-transaction delete, audit event with counts.
+- [x] API: `GET /environments/{id}/delete-preview`, `POST /environments/{id}/delete` (typed name, approval gate, org-level only).
+- [x] Approval kind `environment_delete` (production: dual); run from Audit & Approvals.
+- [x] New installs start with no environments; the empty Environments page tells admins to create one.
+- [x] UI: Delete on the environment page with what will go, the cross-environment transfer warning, running work, approval reason.
+- [x] `test.sh` stack checks no longer expect seeded environments and delete their E2E environment at the end.
+
+Tests: `test_environment_delete.py` (everything removed, other environment untouched, scoped admin refused, typed name, running query refusal, production with two approvals).
+
+## Medium audit fixes (2026-12-18, D-137)
+
+- [x] KI-143: `access.holds_everything_of`, used by password reset, MFA reset and invite resend.
+- [x] KI-144: `sql_workspace._lex` (comments, quoted names, nesting depth) and `external_call` with `CH_EXTERNAL_ENGINES`; transfer row filters use it too.
+- [x] KI-145: `_destructive_reasons` / `_unfiltered`: per-level WHERE, MERGE, ClickHouse replace/exchange/rename/detach/TTL/partition/deduplicate.
+- [x] KI-146: Kafka `Acl` model validator; form help updated.
+- [x] KI-147: `Jenkinsfile` `TRUSTED_PR_AUTHORS` gate; CI README trust note.
+
+Tests: `tests/unit/test_sql_guards.py`, `test_access_flow.py::test_helpdesk_cannot_recover_more_privileged_accounts`, Kafka unit checks.
+Still open from the audit: low KI-148 to KI-154.
+
+## Low audit fixes (2026-12-18, D-139)
+
+- [x] KI-148 transfer resume by requester only (API and worker).
+- [x] KI-149 TOTP row lock.
+- [x] KI-150 role MFA when removing the last factor.
+- [x] KI-151 `auth.service.check_current_password` with lockout.
+- [x] KI-152 `frontend/security-headers.conf`; stack check for headers.
+- [x] KI-153 query cache cleared on sign-in.
+- [x] KI-154 hashed staging tables; dry runs skip lasting calls.
+
+Tests: `test_low_fixes.py`, `test_sql_guards.py::test_migration_dry_run_skips_lasting_calls`, header check in `test.sh`.
+All findings from the 2026-12-18 audit are now closed (KI-147 mitigated; its full fix is a credential-free Jenkins agent).

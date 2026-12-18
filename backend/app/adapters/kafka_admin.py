@@ -18,7 +18,7 @@ from __future__ import annotations
 import re
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from app.adapters.base import ProbeError, Target, scrub
 from app.adapters.kafka_catalog import (
@@ -127,6 +127,9 @@ class ResetOffsets(_Topic):
         return v
 
 
+MIN_ACL_PREFIX = 3
+
+
 class Acl(_Params):
     principal: str = Field(pattern=PRINCIPAL_PATTERN)
     resource_type: Literal["TOPIC", "GROUP"]
@@ -142,6 +145,19 @@ class Acl(_Params):
         if v == "*":
             raise ValueError("wildcard names aren't allowed")
         return v
+
+    @model_validator(mode="after")
+    def _bounded(self) -> Acl:
+        """No ACLs on internal topics, and no prefix so short it works like a wildcard
+        (KI-146)."""
+        if self.resource_type == "TOPIC" and self.resource_name.startswith("_"):
+            raise ValueError("DataCore doesn't change access to internal topics")
+        if self.pattern_type == "PREFIXED" and len(self.resource_name) < MIN_ACL_PREFIX:
+            raise ValueError(
+                f"a prefix needs at least {MIN_ACL_PREFIX} characters; shorter ones match"
+                " almost everything"
+            )
+        return self
 
 
 PARAMS: dict[str, type[_Params]] = {
@@ -183,7 +199,10 @@ def validate(op: str, params: dict[str, Any]) -> _Params:
     try:
         p = model.model_validate(params)
     except ValidationError as exc:
-        fields = sorted({".".join(str(x) for x in e["loc"]) or "request" for e in exc.errors()})
+        whole = [e["msg"].removeprefix("Value error, ") for e in exc.errors() if not e["loc"]]
+        if whole:
+            raise ProbeError(whole[0][:1].upper() + whole[0][1:] + ".") from None
+        fields = sorted({".".join(str(x) for x in e["loc"]) for e in exc.errors()})
         raise ProbeError(f"Invalid {', '.join(fields)}.") from None
     configs = getattr(p, "configs", None) or {}
     for k, v in configs.items():

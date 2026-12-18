@@ -46,7 +46,12 @@ Release checks (security, load, ZAP; about 15 minutes): `deployment/scripts/rele
 3. **Jenkins** (needs Docker on the agent, plus the Pipeline, Git, GitHub Branch Source,
    Docker Pipeline, SSH Agent and Credentials Binding plugins):
    - a **Multibranch Pipeline** on the repository (script path `Jenkinsfile`), with a GitHub
-     webhook or scan trigger; Jenkins reports each build's result on the commit;
+     webhook or scan trigger; Jenkins reports each build's result on the commit. Keep
+     "Discover pull requests from forks" → **Trust** at "From users with Admin or Write
+     permission" (or stricter). Pull requests are built only when opened by someone in
+     `TRUSTED_PR_AUTHORS` at the top of `Jenkinsfile` (KI-147): a build runs the pull
+     request's own scripts with the host's Docker, next to the push and deploy credentials.
+     Better still, run pull-request builds on an agent that holds neither credential;
    - a **Pipeline** job "Pipeline script from SCM" on the repository, branch `main`, script
      path `Jenkinsfile.deploy`, no trigger.
 4. **Credentials:**

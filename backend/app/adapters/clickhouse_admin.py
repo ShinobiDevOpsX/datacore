@@ -193,11 +193,21 @@ class _Guard:
         return (row[0], row[1]) if row else None
 
     def _privileged(self, name: str) -> bool:
+        """Administrative rights held directly or through roles, nested (KI-141)."""
+        holders, frontier = {name}, [name]
+        while frontier and len(holders) < 1000:
+            rows = self.client.query(
+                "SELECT granted_role_name FROM system.role_grants"
+                " WHERE user_name IN {f:Array(String)} OR role_name IN {f:Array(String)}",
+                parameters={"f": frontier},
+            ).result_rows
+            frontier = [r[0] for r in rows if r[0] not in holders]
+            holders.update(frontier)
         row = self._one(
-            "SELECT count() FROM system.grants WHERE (user_name = {n:String}"
-            " OR role_name = {n:String}) AND database IS NULL AND access_type IN {a:Array(String)}"
-            " AND NOT is_partial_revoke",
-            n=name,
+            "SELECT count() FROM system.grants WHERE (user_name IN {h:Array(String)}"
+            " OR role_name IN {h:Array(String)}) AND database IS NULL"
+            " AND access_type IN {a:Array(String)} AND NOT is_partial_revoke",
+            h=sorted(holders),
             a=list(ADMIN_GRANTS),
         )
         return bool(row and row[0])

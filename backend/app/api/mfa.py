@@ -16,7 +16,6 @@ from pydantic import BaseModel, Field
 from app.api.auth import LimiterDep, SessionOut, session_out, set_session_cookie
 from app.auth import mfa, service
 from app.auth.deps import AnyPrincipalDep, DbDep, PrincipalDep, SettingsDep
-from app.auth.passwords import verify_password
 from app.auth.service import Principal
 from app.core.config import Settings
 from app.core.ratelimit import RateLimiter, RateLimitUnavailable
@@ -279,7 +278,7 @@ async def recovery_regenerate(
 ) -> RecoveryCodesOut:
     if not await service.has_mfa_method(db, principal.employee.id):
         raise _refuse("Set up an authenticator app or passkey first.")
-    if not verify_password(principal.employee.password_hash, body.password):
+    if not await service.check_current_password(db, settings, principal.employee, body.password):
         await mfa.audit(
             db, principal, "auth.mfa.recovery_codes_issued", "denied", reason="bad_password"
         )

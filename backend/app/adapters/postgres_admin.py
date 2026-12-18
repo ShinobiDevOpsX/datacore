@@ -145,6 +145,19 @@ def _verifier(conn: psycopg.Connection[Any], password: str, role: str) -> str:
     return conn.pgconn.encrypt_password(password.encode(), role.encode(), b"scram-sha-256").decode()
 
 
+# True when role `r` is a member, directly or through other roles, of a role with an
+# administrative attribute or of a built-in pg_* role outside SAFE_BUILTIN_ROLES. A member
+# can SET ROLE to it, so changing or handing out such a role would hand out those rights
+# (KI-140). Built from constants only.
+INHERITS_ADMIN = (
+    "EXISTS (SELECT 1 FROM pg_roles p WHERE p.oid <> r.oid"  # noqa: S608 (constants only)
+    " AND (p.rolsuper OR p.rolcreaterole OR p.rolcreatedb OR p.rolreplication"
+    " OR p.rolbypassrls OR (p.rolname ~ '^pg_' AND p.rolname <> ALL (ARRAY["
+    + ", ".join(f"'{n}'" for n in sorted(SAFE_BUILTIN_ROLES))
+    + "]::name[]))) AND pg_has_role(r.oid, p.oid, 'MEMBER'))"
+)
+
+
 class _Guard:
     def __init__(self, conn: psycopg.Connection[Any], protected: set[str]) -> None:
         self.conn = conn
@@ -152,8 +165,9 @@ class _Guard:
 
     def role(self, name: str) -> dict[str, Any]:
         row = self.conn.execute(
-            "SELECT rolname, rolsuper, rolcreaterole, rolcreatedb, rolreplication,"
-            " rolbypassrls, rolcanlogin FROM pg_roles WHERE rolname = %s",
+            "SELECT r.rolname, r.rolsuper, r.rolcreaterole, r.rolcreatedb, r.rolreplication,"  # noqa: S608 (constants only)
+            f" r.rolbypassrls, r.rolcanlogin, {INHERITS_ADMIN} AS inherits_admin"
+            " FROM pg_roles r WHERE r.rolname = %s",
             (name,),
         ).fetchone()
         if row is None:
@@ -185,7 +199,8 @@ class _Guard:
     @staticmethod
     def _privileged(r: dict[str, Any]) -> bool:
         return bool(
-            r["rolsuper"]
+            r.get("inherits_admin")
+            or r["rolsuper"]
             or r["rolcreaterole"]
             or r["rolcreatedb"]
             or r["rolreplication"]

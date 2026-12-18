@@ -58,6 +58,13 @@ export interface ClusterInfo {
   endpoints: EndpointInfo[]
 }
 
+/** Where an environment's endpoint secrets must live in Infisical (KI-139). A location, never a value. */
+export interface SecretScope {
+  project: string
+  environment: string
+  path: string
+}
+
 export interface EnvironmentSummary {
   id: string
   name: string
@@ -66,6 +73,9 @@ export interface EnvironmentSummary {
   is_production: boolean
   status: Status
   sort_order: number
+  /** Only for people who manage the environment or its connections. */
+  secret_scope: SecretScope | null
+  can_set_secret_scope: boolean
   can_manage: boolean
   can_add_clusters: boolean
   cluster_count: number

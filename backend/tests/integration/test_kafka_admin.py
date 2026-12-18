@@ -441,6 +441,14 @@ def test_units() -> None:
     ):
         with pytest.raises(ProbeError):
             v(op, params)
+    # KI-146: no ACLs on internal topics, no near-wildcard prefixes.
+    acl = {"principal": "User:a", "resource_type": "TOPIC", "operation": "READ"}
+    with pytest.raises(ProbeError, match="internal topics"):
+        v("create_acl", {**acl, "resource_name": "__consumer_offsets"})
+    with pytest.raises(ProbeError, match="at least 3 characters"):
+        v("create_acl", {**acl, "resource_name": "a", "pattern_type": "PREFIXED"})
+    assert v("create_acl", {**acl, "resource_name": "app.", "pattern_type": "PREFIXED"})
+    assert v("create_acl", {**acl, "resource_name": "a"})  # a literal short name is fine
     assert kafka_admin.check_config("cleanup.policy", "delete, compact") == "compact,delete"
     lose = kafka_admin.loses_data
     assert lose("retention.ms", "-1", "1000", False)

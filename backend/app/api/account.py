@@ -139,11 +139,14 @@ async def reset_password(
 
 
 @router.post("/auth/password/change", status_code=204)
-async def change_password(body: ChangePasswordIn, principal: PrincipalDep, db: DbDep) -> None:
+async def change_password(
+    body: ChangePasswordIn, principal: PrincipalDep, db: DbDep, settings: SettingsDep
+) -> None:
     try:
         await admin.change_password(
-            db, principal.employee, principal.session.id, body.current_password, body.new_password
-        )
+            db, settings, principal.employee, principal.session.id,
+            body.current_password, body.new_password,
+        )  # fmt: skip
     except PasswordPolicyError as exc:
         raise _refuse(str(exc)) from None
     except admin.EmployeeError as exc:

@@ -30,6 +30,8 @@ export function useLogin() {
       apiPost<SessionInfo>('/auth/login', input),
     onSuccess: (session) => {
       setCsrfToken(session.csrf_token)
+      // Nothing cached from an earlier session (perhaps someone else's) may show (KI-153).
+      qc.clear()
       qc.setQueryData(SESSION_KEY, session)
     },
   })

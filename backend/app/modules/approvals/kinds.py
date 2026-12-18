@@ -35,6 +35,7 @@ KINDS: dict[str, Kind] = {
         Kind("retention_reduction", "Retention reductions", "dual"),
         Kind("kafka_topic_delete", "Kafka topic deletion", "dual"),
         Kind("redis_bulk_delete", "Redis bulk deletion", "dual"),
+        Kind("environment_delete", "Deleting the environment and everything in it", "dual"),
         Kind("org_two_factor", "Two-factor requirement for everyone", "single", org=True),
     ]
 }

@@ -363,7 +363,7 @@ export function CreateAcl({ endpointId }: { endpointId: string }) {
     <Card className="space-y-3">
       <CardTitle>New ACL</CardTitle>
       <p className="text-xs text-muted-foreground">
-        For topics and consumer groups only. Cluster-wide ACLs, the All operation and wildcard names aren&apos;t offered.
+        For topics and consumer groups only. Cluster-wide ACLs, the All operation, wildcard names, internal topics (names starting with _) and prefixes shorter than 3 characters aren&apos;t offered.
       </p>
       <form onSubmit={onSubmit} className="grid gap-3 sm:grid-cols-4 sm:items-end">
         <Field id="ka-principal" label="Principal">

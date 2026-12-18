@@ -179,6 +179,57 @@ def clean_secret_ref(ref: dict[str, Any] | None) -> dict[str, str] | None:
     return {k: ref[k] for k in ("project", "environment", "path", "key")}
 
 
+def clean_secret_scope(scope: dict[str, Any] | None) -> dict[str, str] | None:
+    """An environment's secret location: an Infisical project, environment and folder."""
+    if scope is None:
+        return None
+    if set(scope) != {"project", "environment", "path"} or not all(
+        isinstance(v, str) for v in scope.values()
+    ):
+        raise Refused("Secret location needs project, environment and path.")
+    path = scope["path"].rstrip("/") or "/"
+    if (
+        not _REF_PROJECT.match(scope["project"])
+        or not _REF_ENV.match(scope["environment"])
+        or not _REF_PATH.match(path)
+        or ".." in path
+    ):
+        raise Refused("Secret location contains invalid characters.")
+    return {"project": scope["project"], "environment": scope["environment"], "path": path}
+
+
+def secret_ref_inside(scope: dict[str, Any] | None, ref: dict[str, Any] | None) -> bool:
+    """Whether a secret reference sits inside an environment's secret location (KI-139).
+    No reference is always fine; a reference with no location set is not."""
+    if ref is None:
+        return True
+    if scope is None:
+        return False
+    folder = scope["path"].rstrip("/")
+    path = str(ref.get("path", ""))
+    return (
+        ref.get("project") == scope["project"]
+        and ref.get("environment") == scope["environment"]
+        and (not folder or path == folder or path.startswith(folder + "/"))
+    )
+
+
+def _check_secret_scope(env: Environment, e: Endpoint) -> None:
+    for ref in (e.secret_ref, e.manage_secret_ref):
+        if secret_ref_inside(env.secret_scope, ref):
+            continue
+        if env.secret_scope is None:
+            raise Refused(
+                f"Set {env.name}'s secret location first (an organization admin does this"
+                " under Environments, Edit); endpoint secrets must be inside it."
+            )
+        s = env.secret_scope
+        raise Refused(
+            f"Endpoint secrets in {env.name} must be in Infisical project {s['project']},"
+            f" environment {s['environment']}, under {s['path']}."
+        )
+
+
 def _choice(value: str, allowed: tuple[str, ...], what: str) -> str:
     if value not in allowed:
         raise Refused(f"Unknown {what}.")
@@ -239,6 +290,8 @@ class EnvironmentView:
     cluster_count: int
     endpoint_count: int
     clusters: list[ClusterView] = field(default_factory=list)
+    can_see_secret_scope: bool = False
+    can_set_secret_scope: bool = False
 
 
 class _Access:
@@ -312,6 +365,10 @@ def _build(
         cluster_count=len(cviews),
         endpoint_count=sum(len(c.endpoints) for c in cviews),
         clusters=cviews,
+        can_see_secret_scope=a.can("environment.manage", es)
+        or a.can("connection.manage", es)
+        or any(c.can_manage or any(e.can_manage for e in c.endpoints) for c in cviews),
+        can_set_secret_scope=a.can("environment.manage", ORG_SCOPE),
     )
 
 
@@ -446,7 +503,15 @@ def _not_archived(*objs: Environment | Cluster | Endpoint) -> None:
         raise Refused("Archived items are read-only. Restore it first.")
 
 
-_ENV_FIELDS = ("name", "slug", "description", "is_production", "status", "sort_order")
+_ENV_FIELDS = (
+    "name",
+    "slug",
+    "description",
+    "is_production",
+    "status",
+    "sort_order",
+    "secret_scope",
+)
 
 
 async def create_environment(
@@ -458,6 +523,7 @@ async def create_environment(
     description: str,
     is_production: bool,
     sort_order: int = 100,
+    secret_scope: dict[str, Any] | None = None,
 ) -> Environment:
     a = await _access(db, actor)
     a.require("environment.manage", ORG_SCOPE)
@@ -468,6 +534,7 @@ async def create_environment(
         description=description.strip(),
         is_production=is_production,
         sort_order=sort_order,
+        secret_scope=clean_secret_scope(secret_scope),
         created_by=actor.id,
     )
     db.add(env)
@@ -498,6 +565,9 @@ async def update_environment(
     if "is_production" in changes and changes["is_production"] != env.is_production:
         # Changing production protection is an organization-level decision.
         a.require("environment.manage", ORG_SCOPE)
+    if "secret_scope" in changes:
+        # So is where its credentials may come from (KI-139).
+        a.require("environment.manage", ORG_SCOPE)
     clean: dict[str, Any] = {}
     for key, value in changes.items():
         if key == "name":
@@ -508,6 +578,15 @@ async def update_environment(
             clean[key] = value.strip()
         elif key in ("is_production", "sort_order"):
             clean[key] = value
+        elif key == "secret_scope":
+            clean[key] = clean_secret_scope(value)
+    if "secret_scope" in clean:
+        outside = await _endpoints_outside(db, env.id, clean["secret_scope"])
+        if outside:
+            raise Refused(
+                f"{len(outside)} endpoint(s) use secrets outside that location"
+                f" ({', '.join(outside[:5])}). Change their secret references first."
+            )
     before = _snapshot(env, clean)
     for key, value in clean.items():
         setattr(env, key, value)
@@ -523,6 +602,26 @@ async def update_environment(
         )
     await _commit(db, "An environment with that name or slug already exists.")
     return env
+
+
+async def _endpoints_outside(
+    db: AsyncSession, env_id: UUID, scope: dict[str, Any] | None
+) -> list[str]:
+    rows = (
+        await db.execute(
+            select(Endpoint, Cluster.name)
+            .join(Cluster, Cluster.id == Endpoint.cluster_id)
+            .where(Cluster.environment_id == env_id)
+            .order_by(Cluster.name, Endpoint.name)
+        )
+    ).all()
+    return [
+        f"{cname} / {e.name}"
+        for e, cname in rows
+        if not (
+            secret_ref_inside(scope, e.secret_ref) and secret_ref_inside(scope, e.manage_secret_ref)
+        )
+    ]
 
 
 async def set_environment_status(
@@ -729,6 +828,7 @@ async def create_endpoint(
             raise Refused("Name, host and port are required.")
     e = Endpoint(cluster_id=c.id, created_by=actor.id, **_clean_endpoint(c.engine, data))
     _check_manage_login(e)
+    _check_secret_scope(env, e)
     db.add(e)
     try:
         await db.flush()
@@ -763,6 +863,8 @@ async def update_endpoint(
     for key, value in clean.items():
         setattr(e, key, value)
     _check_manage_login(e)
+    if {"secret_ref", "manage_secret_ref"} & clean.keys():
+        _check_secret_scope(env, e)
     if before != _snapshot(e, clean):
         if {"host", "port", "tls_mode", "secret_ref", "username", "sasl_mechanism"} & clean.keys():
             # Connection identity changed: earlier health results no longer apply.

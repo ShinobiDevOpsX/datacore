@@ -19,9 +19,11 @@ docker run --rm -v "$ROOT":/repo:ro "$GITLEAKS" dir /repo --no-banner --redact \
   --config /repo/.gitleaks.toml
 
 echo "== trivy (filesystem: dependencies, misconfig, secrets)"
+# Hidden top-level folders are local tool state, never tracked (stale worktree copies there
+# would be scanned as if they were the code); if one is ever tracked, scan it explicitly.
 docker run --rm -v "$ROOT":/repo:ro -v trivy-cache:/root/.cache "$TRIVY" fs --quiet \
   --scanners vuln,misconfig,secret --severity HIGH,CRITICAL --exit-code 1 \
-  --ignorefile /repo/.trivyignore.yaml --skip-dirs /repo/frontend/node_modules /repo
+  --ignorefile /repo/.trivyignore.yaml --skip-dirs /repo/frontend/node_modules --skip-dirs '/repo/.*' /repo
 
 for img in "${IMAGES[@]}"; do
   echo "== trivy image $img"

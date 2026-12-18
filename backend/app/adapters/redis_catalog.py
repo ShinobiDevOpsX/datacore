@@ -326,7 +326,7 @@ def _replication(c: Any, p: dict[str, Any]) -> dict[str, Any]:
 def _acl_users(c: Any, p: dict[str, Any]) -> dict[str, Any]:
     import redis
 
-    from app.adapters.redis_admin import protected_reason
+    from app.adapters.redis_admin import _acl_view, needs_safer_rules, protected_reason
 
     logins = {x for x in p.pop("_logins", ()) if x}
     try:
@@ -337,7 +337,15 @@ def _acl_users(c: Any, p: dict[str, Any]) -> dict[str, Any]:
             u.pop("passwords", None)  # hashes are never shown
             name = show(n)
             reason = protected_reason(name if isinstance(name, str) else "", u, logins)
-            rows.append({"name": name, **show(u), "protected": reason})
+            rows.append(
+                {
+                    "name": name,
+                    **show(u),
+                    "protected": reason,
+                    # Made before KI-142: re-save its rules to remove admin commands.
+                    "needs_safer_rules": reason is None and needs_safer_rules(_acl_view(u)),
+                }
+            )
     except redis.ResponseError as exc:
         msg = str(exc)
         if "NOPERM" in msg or "no permissions" in msg.lower():

@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from ipaddress import IPv4Address, IPv6Address
+from itertools import pairwise
 from typing import Any
 from uuid import UUID
 
@@ -79,40 +80,94 @@ CH_EXTERNAL_FUNCTIONS = frozenset(
         "prometheusquery",
     }
 )
+# Table/database engines and dictionary sources that reach outside the server or run
+# programs (CREATE TABLE ... ENGINE = Kafka(...), CREATE DICTIONARY ... SOURCE(HTTP(...))).
+# CLICKHOUSE(...) is refused too: as a dictionary source it may name another host.
+CH_EXTERNAL_ENGINES = frozenset(
+    {
+        "kafka",
+        "rabbitmq",
+        "nats",
+        "s3queue",
+        "azurequeue",
+        "hive",
+        "distributed",
+        "externaldistributed",
+        "materializedpostgresql",
+        "materializedmysql",
+        "http",
+        "clickhouse",
+        "cassandra",
+        "executablepool",
+        "executable_pool",
+    }
+)
+CH_EXTERNAL = CH_EXTERNAL_FUNCTIONS | CH_EXTERNAL_ENGINES
 
 
 @dataclass(frozen=True)
 class Word:
-    text: str  # upper-cased bare word
-    next_char: str  # the next non-space character after it ("" at the end)
+    text: str  # upper-cased bare word (or quoted identifier, unquoted)
+    next_char: str  # the next character after it, past spaces and comments ("" at the end)
+    quoted: bool = False
+    depth: int = 0  # parentheses open around it
 
 
 def words(sql: str, engine: str) -> list[Word]:
     """Bare words outside strings, quoted identifiers and comments. Raises ProbeError on an
     unterminated string or comment (the server would refuse it anyway)."""
-    out: list[tuple[str, int]] = []
+    return [w for w in _lex(sql, engine) if not w.quoted]
+
+
+def external_call(sql: str, engine: str) -> str | None:
+    """On ClickHouse, the first function, engine or dictionary source called here that
+    reaches outside the server, bare or quoted, with comments or spaces before its `(`
+    (KI-144). The endpoint's login grants remain the real boundary."""
+    if engine != "clickhouse":
+        return None
+    for w in _lex(sql, engine):
+        if w.next_char == "(" and w.text.lower() in CH_EXTERNAL:
+            return w.text.lower()
+    return None
+
+
+def _skip_comment(sql: str, i: int, pg: bool) -> int:
+    """Index after the comment starting at i, or i if none starts there."""
+    n = len(sql)
+    if sql.startswith("--", i) or (not pg and sql.startswith("#", i)):
+        j = sql.find("\n", i)
+        return n if j < 0 else j + 1
+    if sql.startswith("/*", i):
+        depth, i = 1, i + 2
+        while depth and i < n:
+            if pg and sql.startswith("/*", i):
+                depth, i = depth + 1, i + 2
+            elif sql.startswith("*/", i):
+                depth, i = depth - 1, i + 2
+            else:
+                i += 1
+        if depth:
+            raise ProbeError("Unterminated comment.")
+        return i
+    return i
+
+
+def _lex(sql: str, engine: str) -> list[Word]:
+    out: list[tuple[str, int, bool, int]] = []
+    depth = 0
     i, n = 0, len(sql)
     pg = engine == "postgresql"
     while i < n:
         ch = sql[i]
         if ch.isspace():
             i += 1
-        elif sql.startswith("--", i) or (not pg and ch == "#"):
-            j = sql.find("\n", i)
-            i = n if j < 0 else j + 1
-        elif sql.startswith("/*", i):
-            depth, i = 1, i + 2
-            while depth and i < n:
-                if pg and sql.startswith("/*", i):
-                    depth, i = depth + 1, i + 2
-                elif sql.startswith("*/", i):
-                    depth, i = depth - 1, i + 2
-                else:
-                    i += 1
-            if depth:
-                raise ProbeError("Unterminated comment.")
+        elif (j := _skip_comment(sql, i, pg)) != i:
+            i = j
         elif ch in "'\"`":
-            i = _skip_quoted(sql, i, ch, backslash=not pg or _pg_escape_string(sql, i))
+            j = _skip_quoted(sql, i, ch, backslash=not pg or _pg_escape_string(sql, i))
+            if ch != "'":  # a quoted identifier
+                out.append((sql[i + 1 : j - 1].upper(), j, True, depth))
+            i = j
         elif pg and ch == "$":
             j = i + 1
             while j < n and (sql[j].isalnum() or sql[j] == "_"):
@@ -129,16 +184,25 @@ def words(sql: str, engine: str) -> list[Word]:
             j = i
             while j < n and (sql[j].isalnum() or sql[j] in "_$"):
                 j += 1
-            out.append((sql[i:j], j))
+            out.append((sql[i:j].upper(), j, False, depth))
             i = j
         else:
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth = max(depth - 1, 0)
             i += 1
     result = []
-    for text, end in out:
+    for text, end, quoted, level in out:
         k = end
-        while k < n and sql[k].isspace():
-            k += 1
-        result.append(Word(text.upper(), sql[k] if k < n else ""))
+        while k < n:
+            if sql[k].isspace():
+                k += 1
+            elif (j := _skip_comment(sql, k, pg)) != k:
+                k = j
+            else:
+                break
+        result.append(Word(text, sql[k] if k < n else "", quoted, level))
     return result
 
 
@@ -180,11 +244,10 @@ def check_query(sql: str, engine: str) -> str:
                     f"{w.text} isn't allowed in the SQL workspace: DataCore sets the limits and"
                     " output format itself. Quote a column with that name."
                 )
-            if w.next_char == "(" and w.text.lower() in CH_EXTERNAL_FUNCTIONS:
-                raise ProbeError(
-                    f"The {w.text.lower()}() table function reaches outside the server and"
-                    " isn't allowed in the SQL workspace."
-                )
+        if fn := external_call(sql, engine):
+            raise ProbeError(
+                f"{fn}() reaches outside the server and isn't allowed in the SQL workspace."
+            )
     return kind
 
 
@@ -476,23 +539,75 @@ def check_write(sql: str, engine: str) -> WritePlan:
         for w in ws:
             if w.text in CH_FORBIDDEN_WORDS:
                 raise ProbeError(f"{w.text} isn't allowed in the SQL workspace.")
-            if w.next_char == "(" and w.text.lower() in CH_EXTERNAL_FUNCTIONS:
-                raise ProbeError(
-                    f"The {w.text.lower()}() table function reaches outside the server and"
-                    " isn't allowed in the SQL workspace."
-                )
+        if fn := external_call(sql, engine):
+            raise ProbeError(
+                f"{fn}() reaches outside the server and isn't allowed in the SQL workspace."
+            )
     if engine == "postgresql" and first == "DO":
         raise ProbeError("DO blocks can't run in the SQL workspace.")
+    reasons = _destructive_reasons(ws, engine)
+    statement = f"{first} {second}" if first in ("CREATE", "ALTER", "DROP") and second else first
+    return WritePlan(statement, bool(reasons), tuple(reasons))
+
+
+def _unfiltered(ws: list[Word]) -> list[str]:
+    """DELETE and UPDATE statements in `ws` (top level, in a WITH, or in a data-modifying
+    CTE) with no WHERE of their own: a WHERE inside a subquery doesn't count (KI-145)."""
+    found: list[str] = []
+    for i, w in enumerate(ws):
+        if w.text not in ("DELETE", "UPDATE"):
+            continue
+        # A statement verb starts its level (ON DELETE, FOR UPDATE and DO UPDATE don't).
+        if i and ws[i - 1].depth == w.depth:
+            continue
+        has_where = False
+        for later in ws[i + 1 :]:
+            if later.depth < w.depth:
+                break
+            if later.depth == w.depth and later.text == "WHERE":
+                has_where = True
+                break
+        if not has_where:
+            found.append(w.text)
+    return found
+
+
+# ClickHouse statements and ALTER actions that replace, move or expire data.
+_CH_ALTER_DESTRUCTIVE = ("DROP", "DELETE", "TRUNCATE", "CLEAR", "DETACH")
+
+
+def _destructive_reasons(ws: list[Word], engine: str) -> list[str]:
     texts = [w.text for w in ws]
+    first = texts[0]
     reasons: list[str] = []
     if first in ("DROP", "TRUNCATE"):
         reasons.append(f"{first} removes data or objects permanently.")
-    if first in ("DELETE", "UPDATE") and "WHERE" not in texts:
-        reasons.append(f"{first} without WHERE affects every row.")
-    if first == "ALTER" and any(t in ("DROP", "DELETE", "TRUNCATE") for t in texts[2:]):
-        reasons.append("This ALTER drops or deletes data.")
-    statement = f"{first} {second}" if first in ("CREATE", "ALTER", "DROP") and second else first
-    return WritePlan(statement, bool(reasons), tuple(reasons))
+    for verb in dict.fromkeys(_unfiltered(ws)):
+        reasons.append(f"{verb} without WHERE affects every row.")
+    if first == "MERGE" and "DELETE" in texts:
+        reasons.append("This MERGE deletes rows.")
+    if first == "ALTER" and any(t in _CH_ALTER_DESTRUCTIVE for t in texts[2:]):
+        reasons.append("This ALTER drops, clears or deletes data.")
+    if engine != "clickhouse":
+        return reasons
+    pairs = list(pairwise(texts))
+    if (first == "CREATE" and ("OR", "REPLACE") in pairs) or first == "REPLACE":
+        reasons.append("This replaces an existing object and its data.")
+    if first == "EXCHANGE":
+        reasons.append("EXCHANGE swaps two objects and their data.")
+    if first == "RENAME":
+        reasons.append("RENAME moves an object; anything using its old name breaks.")
+    if first == "DETACH":
+        reasons.append("DETACH takes the object and its data out of service.")
+    if first == "ALTER" and ("MODIFY", "TTL") in pairs:
+        reasons.append("A new TTL can expire existing data.")
+    if first == "ALTER" and ("REPLACE", "PARTITION") in pairs:
+        reasons.append("REPLACE PARTITION overwrites a partition's data.")
+    if first == "ALTER" and ("MOVE", "PARTITION") in pairs and "TABLE" in texts[4:]:
+        reasons.append("MOVE PARTITION TO TABLE takes data out of this table.")
+    if first == "OPTIMIZE" and "DEDUPLICATE" in texts:
+        reasons.append("OPTIMIZE DEDUPLICATE removes duplicate rows permanently.")
+    return reasons
 
 
 def run_write(

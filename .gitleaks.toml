@@ -11,4 +11,5 @@ paths = [
   '''backend/uv\.lock''',
   '''frontend/pnpm-lock\.yaml''',
   '''deployment/\.env''',
+  '''deployment/secrets/''',  # git-ignored local dev secrets (never committed)
 ]

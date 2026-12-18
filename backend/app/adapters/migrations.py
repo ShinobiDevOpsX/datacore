@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from app.adapters.base import ProbeError, Target
-from app.adapters.sql_workspace import _pg_escape_string, _skip_quoted, check_write, words
+from app.adapters.sql_workspace import Word, _pg_escape_string, _skip_quoted, check_write, words
 
 MAX_SCRIPT = 200_000
 MAX_STATEMENTS = 500
@@ -89,6 +89,8 @@ class Statement:
     kind: str = ""
     destructive: list[str] = field(default_factory=list)
     transactional: bool = True
+    # A call whose effect outlasts a rollback (nextval, dblink, ...): not dry-run (KI-154).
+    lasting: str | None = None
     error: str | None = None
 
     def public(self) -> dict[str, Any]:
@@ -98,6 +100,7 @@ class Statement:
             "kind": self.kind,
             "destructive": self.destructive,
             "transactional": self.transactional,
+            "lasting": self.lasting,
             "error": self.error,
         }
 
@@ -164,6 +167,7 @@ def analyze(script: str, engine: str) -> Analysis:
             )
         elif engine == "postgresql":
             st.transactional = not _non_transactional(texts)
+            st.lasting = _lasting_call(words(sql, engine))
         out.append(st)
     return Analysis(out, [])
 
@@ -186,6 +190,29 @@ def _extra_destructive(sql: str, engine: str) -> list[str]:
     if "RENAME" in ws:
         out.append("Renaming breaks queries and applications that use the old name.")
     return out
+
+
+# Functions whose effects a rollback doesn't undo: sequences, other connections, files,
+# locks held past the transaction and server signals.
+PG_LASTING_CALLS = frozenset(
+    {
+        "NEXTVAL", "SETVAL", "DBLINK", "DBLINK_EXEC", "DBLINK_CONNECT", "DBLINK_CONNECT_U",
+        "DBLINK_SEND_QUERY", "LO_IMPORT", "LO_EXPORT", "PG_ADVISORY_LOCK",
+        "PG_ADVISORY_LOCK_SHARED", "PG_TRY_ADVISORY_LOCK", "PG_TERMINATE_BACKEND",
+        "PG_CANCEL_BACKEND", "PG_RELOAD_CONF", "PG_ROTATE_LOGFILE", "PG_SWITCH_WAL",
+        "PG_CREATE_RESTORE_POINT", "PG_LOGICAL_EMIT_MESSAGE", "PG_FILE_WRITE",
+    }
+)  # fmt: skip
+
+
+def _lasting_call(ws: list[Word]) -> str | None:
+    """The first lasting call; `DEFAULT nextval(...)` only names it, so it doesn't count."""
+    for i, w in enumerate(ws):
+        if w.next_char == "(" and w.text in PG_LASTING_CALLS:
+            if i and ws[i - 1].text == "DEFAULT":
+                continue
+            return w.text.lower()
+    return None
 
 
 def _non_transactional(ws: list[str]) -> bool:
@@ -254,6 +281,16 @@ def _dry_pg(t: Target, database: str, a: Analysis, app_name: str) -> list[dict[s
                             "index": st.index,
                             "status": "not checked",
                             "error": "Can't run inside a transaction, so it isn't dry-run.",
+                        }
+                    )
+                    continue
+                if st.lasting:
+                    results.append(
+                        {
+                            "index": st.index,
+                            "status": "not checked",
+                            "error": f"Calls {st.lasting}(), whose effect a rollback doesn't"
+                            " undo, so it isn't dry-run.",
                         }
                     )
                     continue

@@ -57,6 +57,9 @@ CATEGORIES = (
     "slow",
 )
 _PATTERN = re.compile(r"^[\x21-\x7e]{1,200}$")  # printable, no spaces
+# Appended after the granted categories, so no category reaches administrative or
+# dangerous commands (KI-142).
+SAFETY_RULES = ("-@admin", "-@dangerous")
 # Rules that make an ACL user an administrator (categories and single commands).
 _ADMIN_RULES = (
     "+@all",
@@ -224,6 +227,9 @@ class AclRules(_Params):
             "resetkeys",
             "resetchannels",
             *(f"+@{c}" for c in self.categories),
+            # Broad categories such as @slow, @write and @keyspace also hold CONFIG, ACL,
+            # SHUTDOWN, FLUSHALL, KEYS and CLIENT KILL: always take those away (KI-142).
+            *SAFETY_RULES,
             *(f"~{k}" for k in self.keys),
             *(f"&{c}" for c in self.channels),
         ]
@@ -334,9 +340,47 @@ def protected_reason(name: str, user: dict[str, Any], logins: set[str]) -> str |
     if name == "default" or name in logins:
         return "DataCore's own login or the default user"
     view = _acl_view(user)
-    if {*view["flags"], *view["categories"], *view["commands"]} & set(_ADMIN_RULES):
+    if reaches_admin(view) and not datacore_shaped(view):
         return "administrative rights"
     return None
+
+
+def datacore_shaped(view: dict[str, Any]) -> bool:
+    """Rules made only of categories DataCore grants (no single commands, no allcommands).
+    Users DataCore made before KI-142 look like this but may still reach admin commands
+    through a broad category: they can be repaired by saving their rules again."""
+    allowed = {"-@all", *(f"+@{c}" for c in CATEGORIES), *SAFETY_RULES}
+    return (
+        "allcommands" not in view["flags"]
+        and not view["commands"]
+        and all(c.lower() in allowed for c in view["categories"])
+    )
+
+
+def needs_safer_rules(view: dict[str, Any]) -> bool:
+    """A DataCore-shaped user whose categories still reach admin or dangerous commands."""
+    return datacore_shaped(view) and reaches_admin(view)
+
+
+SAFER_RULES_FIRST = (
+    "{name!r} was set up before DataCore removed administrative and dangerous commands from"
+    " categories, so it can still run some. Save its rules again first."
+)
+
+
+def reaches_admin(view: dict[str, Any]) -> bool:
+    """Whether these ACL rules can run administrative or dangerous commands. A granted
+    category counts unless both `-@admin` and `-@dangerous` come after the last one: even
+    @slow, @write, @read, @keyspace and @connection include such commands (KI-142)."""
+    rules = {*view["flags"], *view["categories"], *view["commands"]}
+    if rules & set(_ADMIN_RULES):
+        return True
+    cats = [c.lower() for c in view["categories"]]
+    granted = [i for i, c in enumerate(cats) if c.startswith("+@")]
+    if not granted:
+        return False
+    last = granted[-1]
+    return not all(any(i > last and c == rule for i, c in enumerate(cats)) for rule in SAFETY_RULES)
 
 
 class _Guard:
@@ -345,7 +389,10 @@ class _Guard:
         self.logins = {p for p in protected if p}  # the logins DataCore connects with
         self.protected = self.logins | {"default"}
 
-    def acl_user(self, name: str) -> dict[str, Any]:
+    def acl_user(self, name: str, *, repair: bool = False) -> dict[str, Any]:
+        """An ACL user DataCore may change. `repair` is for changes that can only take
+        rights away (replacing the rules, disabling); everything else also needs the user's
+        current rules to be safe (KI-142)."""
         if name in self.protected:
             raise ProbeError(LOGIN_PROTECTED)
         u = self.client.acl_getuser(name)
@@ -355,6 +402,8 @@ class _Guard:
         reason = protected_reason(name, u, self.logins)
         if reason is not None:
             raise ProbeError(f"{name!r} has administrative rights; change it outside DataCore.")
+        if not repair and needs_safer_rules(view):
+            raise ProbeError(SAFER_RULES_FIRST.format(name=name))
         return view
 
     def writable(self) -> None:
@@ -401,11 +450,11 @@ def _apply(c: Any, g: _Guard, op: str, p: _Params) -> dict[str, Any]:
         c.execute_command("ACL", "SETUSER", p.name, "reset", "on", _hash(password), *p.rules())
         return {"message": f"User {p.name} created.", "password": password}
     if isinstance(p, AclSetRules):
-        before = g.acl_user(p.name)
+        before = g.acl_user(p.name, repair=True)
         c.execute_command("ACL", "SETUSER", p.name, *p.rules())
         return {"message": f"Rules for {p.name} replaced.", "before": before}
     if isinstance(p, AclEnable):
-        before = g.acl_user(p.name)
+        before = g.acl_user(p.name, repair=not p.enabled)
         c.execute_command("ACL", "SETUSER", p.name, "on" if p.enabled else "off")
         dropped = 0
         if not p.enabled:  # "off" stops new logins; existing connections are closed too

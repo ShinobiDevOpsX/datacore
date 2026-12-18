@@ -413,3 +413,46 @@ def test_createdb_only_role_is_delete_only(
             assert c.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (admin_like,)).fetchone()
     finally:
         _clean(target)
+
+
+def test_membership_in_admin_role_is_protected(
+    engine: Any,  # noqa: F811
+    worker_settings: Any,
+    target: str,
+    in_process_worker: None,  # noqa: F811
+) -> None:
+    """KI-140: a role that can SET ROLE to a superuser (or a risky pg_* role), directly or
+    through another role, is as protected as the superuser itself."""
+    su, mid, bob, wrap, alice = "dc17_su", "dc17_mid", "dc17_bob", "dc17_wrap", "dc17_alice"
+    with _conn(target) as c:
+        c.execute(f"CREATE ROLE {su} SUPERUSER NOLOGIN")  # type: ignore[arg-type]
+        c.execute(f"CREATE ROLE {mid} NOLOGIN IN ROLE {su}")  # type: ignore[arg-type]
+        c.execute(f"CREATE ROLE {bob} LOGIN IN ROLE {mid}")  # type: ignore[arg-type]
+        c.execute(f"CREATE ROLE {wrap} NOLOGIN IN ROLE pg_execute_server_program")  # type: ignore[arg-type]
+        c.execute(f"CREATE ROLE {alice} LOGIN")  # type: ignore[arg-type]
+    _, admin_email = make(engine, "admin")
+    with Browser() as admin:
+        signed_in(admin, admin_email)
+        api = Api(admin, _ep(admin, target)["id"])
+        over = {u["name"]: u for u in api.call("users_overview", {})["users"]}
+        assert over[bob]["protected"] == "member of an administrative role"
+        assert over[wrap]["protected"] == "member of an administrative role"
+        assert over[alice]["protected"] is None
+
+        assert "privileged role" in api.error("rotate_password", {"name": bob})
+        assert "privileged role" in api.error("set_login", {"name": bob, "enabled": False})
+        msg = api.error("grant_membership", {"role": wrap, "member": alice})
+        assert "administrative rights" in msg
+        assert "administrative rights" in api.error(
+            "grant_membership", {"role": mid, "member": alice}
+        )
+        spec = {"database": "postgres", "level": "read_only"}
+        assert "privileged role" in api.error("access_preview", {"name": bob, **spec})
+        assert "privileged role" in api.error("drop_user_preview", {"name": bob})
+    with _conn(target) as c:
+        members = c.execute(
+            "SELECT count(*) FROM pg_auth_members m JOIN pg_roles r ON r.oid = m.member"
+            " WHERE r.rolname = %s",
+            (alice,),
+        ).fetchone()
+        assert members is not None and members[0] == 0

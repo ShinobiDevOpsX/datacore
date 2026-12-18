@@ -87,10 +87,10 @@ def _open_engine(stack: ExitStack, settings: Any, plan: TransferPlan, src: Any, 
     from app.adapters.transfer_engine import ChEngine, CrossEngine, PgEngine
     from app.modules.environments.connectivity import build_target
 
-    se, sc, _ = src
-    te, tc, _ = tgt
-    s_target, _, _ = build_target(settings, se, sc)
-    t_target, _, _ = build_target(settings, te, tc, manage=True)
+    se, sc, senv = src
+    te, tc, tenv = tgt
+    s_target, _, _ = build_target(settings, se, sc, env=senv)
+    t_target, _, _ = build_target(settings, te, tc, manage=True, env=tenv)
     timeout = settings.transfer_statement_timeout_seconds
     name = f"datacore-transfer-{uuid4().hex[:12]}"
 
@@ -311,6 +311,8 @@ class TransferRunTask(DataCoreTask):
             or req.environment_id != env.id or req.endpoint_id != eid
         ):  # fmt: skip
             return "This transfer has no approval of its own. Start it again and request approval."
+        if req.requested_by != actor.id:  # KI-148: an approval is the requester's alone
+            return "Only the person who requested this transfer's approval can resume it."
         return None
 
     # -- state

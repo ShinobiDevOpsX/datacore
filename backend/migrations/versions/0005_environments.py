@@ -25,13 +25,10 @@ _NEW = {
     "editor": ["environment.read", "connection.read"],
     "viewer": ["environment.read", "connection.read"],
 }
-# Initial records only (SPEC §4): editable, disable-able data, never referenced by code.
-_INITIAL = [
-    ("Staging", "staging", False, 10),
-    ("UAT", "uat", False, 20),
-    ("Production", "production", True, 30),
-    ("Data Production", "data-production", True, 40),
-]
+# New installs start with no environments: the first admin creates their own (D-135).
+# Databases created before that keep the four records this list used to seed (Staging,
+# UAT, Production, Data Production) as ordinary data that can be edited or deleted.
+_INITIAL: list[tuple[str, str, bool, int]] = []
 
 
 def _ts() -> list[sa.Column[sa.DateTime]]:
@@ -142,21 +139,22 @@ def upgrade() -> None:
     )
     op.create_index(op.f("ix_endpoint_cluster_id"), "endpoint", ["cluster_id"])
 
-    op.bulk_insert(
-        env,
-        [
-            {
-                "id": uuid.uuid4(),
-                "name": name,
-                "slug": slug,
-                "description": "",
-                "is_production": prod,
-                "status": "active",
-                "sort_order": order,
-            }
-            for name, slug, prod, order in _INITIAL
-        ],
-    )
+    if _INITIAL:
+        op.bulk_insert(
+            env,
+            [
+                {
+                    "id": uuid.uuid4(),
+                    "name": name,
+                    "slug": slug,
+                    "description": "",
+                    "is_production": prod,
+                    "status": "active",
+                    "sort_order": order,
+                }
+                for name, slug, prod, order in _INITIAL
+            ],
+        )
     conn = op.get_bind()
     for key, perms in _NEW.items():
         for perm in perms:

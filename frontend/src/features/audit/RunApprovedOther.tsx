@@ -17,7 +17,7 @@ interface Action {
   done: (out: unknown) => { text: string; link?: { to: string; label: string } }
 }
 
-/** Approved transfers, migrations, retention changes, Redis bulk deletes and policies
+/** Approved transfers, migrations, retention changes, Redis bulk deletes, environment deletes and policies
  * (Phase 13c): sent to their module exactly as approved, with the request id. */
 function actionFor(d: ApprovalDetail): Action | null {
   const p = d.plan as Plan
@@ -33,6 +33,14 @@ function actionFor(d: ApprovalDetail): Action | null {
         text: `Run ${(out as { state?: string }).state ?? 'queued'}.`,
         link: { to: '/migrations', label: 'Open Schema Migrations' },
       }),
+    }
+  }
+  if (d.kind === 'environment_delete' && typeof p.environment_id === 'string') {
+    return {
+      label: 'Delete the environment now',
+      phrase: str(p.name),
+      send: (confirm) => apiPost(`/environments/${str(p.environment_id)}/delete`, { confirm, approval_id: id }),
+      done: () => ({ text: `${str(p.name)} and everything in it were deleted.`, link: { to: '/environments', label: 'Open Environments' } }),
     }
   }
   if (typeof p.policy === 'string') {

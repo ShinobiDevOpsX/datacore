@@ -62,6 +62,10 @@ class Environment(Base):
     is_production: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="active")
     sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=100)
+    # Where this environment's endpoint secrets live: {project, environment, path}. Endpoint
+    # secret references must sit inside it, so editing one environment's endpoint can't
+    # borrow another environment's credentials (KI-139). Set at organization level only.
+    secret_scope: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
     created_by: Mapped[UUID | None] = mapped_column(PGUUID(as_uuid=True))
     created_at: Mapped[datetime] = _created()
     updated_at: Mapped[datetime] = _updated()

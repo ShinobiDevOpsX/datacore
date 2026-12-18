@@ -253,9 +253,9 @@ def test_clickhouse(engine: Any, worker: None) -> None:  # noqa: F811
             ("SELECT 1 FORMAT JSON", "FORMAT isn't allowed"),
             (
                 "SELECT * FROM url('http://example.invalid/x', CSV, 'a String')",
-                "url() table function",
+                "url() reaches outside",
             ),
-            ("SELECT * FROM remote('x', system.one)", "remote() table function"),
+            ("SELECT * FROM remote('x', system.one)", "remote() reaches outside"),
             ("INSERT INTO t VALUES (1)", "Only reading queries"),
             ("CREATE TABLE t (a Int8) ENGINE = Memory", "Only reading queries"),
             ("SELECT 1; SELECT 2", "Multi-statements"),
@@ -313,13 +313,14 @@ def test_units() -> None:
         ("postgresql", "WITH a AS (SELECT 'x;DELETE') SELECT * FROM a"),
         ("postgresql", "SELECT $tag$ DELETE $tag$, E'it\\'s'"),
         ("postgresql", "TABLE dc8_orders"),
-        ("clickhouse", "SELECT 'SETTINGS', \"format\", `url`(1) FROM t"),
+        ("clickhouse", "SELECT 'SETTINGS', \"format\", `url` FROM t"),
         ("clickhouse", "# comment\nDESCRIBE TABLE system.one"),
         ("clickhouse", "SELECT urlx(1), my_url (2)"),
     )
     for engine_, sql in ok:
         sw.check_query(sql, engine_)
     bad = (
+        ("clickhouse", "SELECT `url`(1) FROM t"),  # a quoted name still calls it (KI-144)
         ("postgresql", "UPDATE t SET a = 1"),
         ("postgresql", "COPY t TO STDOUT"),
         ("postgresql", "CALL p()"),

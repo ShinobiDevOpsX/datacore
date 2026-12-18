@@ -394,7 +394,7 @@ export function CreateAclUser({ endpointId }: { endpointId: string }) {
         </form>
       )}
       <p className="text-xs text-muted-foreground">
-        Only these categories can be granted: never @admin, @dangerous or all commands. Changes live in Redis&apos;s memory;
+        Only these categories can be granted, and DataCore always removes administrative and dangerous commands from them (such as CONFIG, ACL, FLUSHALL and KEYS), even where a category like @slow includes them. Changes live in Redis&apos;s memory;
         if the server uses an ACL file, save it there to survive a restart.
       </p>
       {change.isError && <ErrorText>{errorText(change.error)}</ErrorText>}

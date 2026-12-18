@@ -289,6 +289,63 @@ def test_acl(engine: Any, clean: None, worker: None) -> None:  # noqa: F811
         r.unlink("app:x")
 
 
+def test_acl_categories_never_reach_admin(
+    engine: Any,  # noqa: F811
+    clean: None,
+    worker: None,
+) -> None:
+    """KI-142: broad categories (@slow, @write, @read, @keyspace, @connection) include
+    CONFIG, FLUSHALL, KEYS and CLIENT KILL; users DataCore makes never get them, and an
+    existing user who can run them is protected."""
+    r = _r()
+    # An admin-like user that isn't made of DataCore categories: protected.
+    r.acl_setuser(
+        "dc_kill",
+        enabled=True,
+        passwords=["+kill-pw-1"],
+        keys=["*"],
+        commands=["+@read", "+config"],
+    )
+    # One made of DataCore categories before the fix (no safety rules): repairable.
+    r.acl_setuser(
+        "dc_root", enabled=True, passwords=["+root-pw-1"], keys=["*"], commands=["+@slow"]
+    )
+    _, email = make(engine, "admin")
+    with Browser() as b:
+        signed_in(b, email)
+        ep = _ep(b)
+        change = _changer(b, ep)
+        cats = ["slow", "write", "read", "keyspace", "connection"]
+        pw = change("acl_create_user", name="dc_app", categories=cats, keys=["dc6b:*"])["password"]
+        app = _r(username="dc_app", password=pw)
+        app.set("dc6b:k", "1")
+        for cmd in (("CONFIG", "GET", "maxmemory"), ("FLUSHALL",), ("KEYS", "*"), ("ACL", "LIST")):
+            with pytest.raises(redis.ResponseError, match=r"(?i)no permissions"):
+                app.execute_command(*cmd)
+        with pytest.raises(redis.ResponseError, match=r"(?i)no permissions"):
+            app.execute_command("CLIENT", "KILL", "ID", "999999")
+
+        def users() -> dict[str, Any]:
+            rows = _ok(b.get(f"/api/endpoints/{ep['id']}/redis/acl_users"))["rows"]
+            return {u["name"]: u for u in rows}
+
+        listed = users()
+        assert listed["dc_app"]["protected"] is None
+        assert listed["dc_app"]["needs_safer_rules"] is False
+        assert listed["dc_kill"]["protected"] == "administrative rights"
+        assert listed["dc_root"]["protected"] is None
+        assert listed["dc_root"]["needs_safer_rules"] is True
+        change("acl_rotate_password", 400, name="dc_kill")
+        change("acl_set_rules", 400, name="dc_kill", categories=["read"])
+
+        msg = change("acl_rotate_password", 400, name="dc_root")["error"]["message"]
+        assert "Save its rules again" in msg
+        change("acl_set_enabled", 400, name="dc_root", enabled=True)
+        change("acl_set_rules", name="dc_root", categories=["slow"], keys=["dc6b:*"])
+        assert users()["dc_root"]["needs_safer_rules"] is False
+        change("acl_rotate_password", name="dc_root")
+
+
 def test_production_and_kill(engine: Any, clean: None, worker: None) -> None:  # noqa: F811
     r = _r()
     _, admin_email = make(engine, "admin")
@@ -412,7 +469,28 @@ def test_units() -> None:
     d = redis_admin.audit_detail("set_add", {"key": "k", "member": "alice@example.com"})
     assert d == {"op": "set_add", "db": 0, "member_bytes": 17, "key": "k"}
     rules = redis_admin.AclCreate(name="u", categories=["read"], keys=["a:*"]).rules()
-    assert rules == ["nocommands", "resetkeys", "resetchannels", "+@read", "~a:*"]
+    assert rules == [
+        "nocommands",
+        "resetkeys",
+        "resetchannels",
+        "+@read",
+        "-@admin",
+        "-@dangerous",
+        "~a:*",
+    ]
+    # KI-142: a granted category reaches admin commands unless both removals come after it.
+    reach = redis_admin.reaches_admin
+
+    def v(cats: list[str], cmds: list[str] | None = None) -> dict[str, list[str]]:
+        return {"flags": [], "categories": cats, "commands": cmds or []}
+
+    assert reach(v(["+@slow"]))
+    assert reach(v(["+@write", "-@admin"]))
+    assert reach(v(["-@admin", "-@dangerous", "+@read"]))
+    assert reach(v(["+@all", "-@admin", "-@dangerous"]))
+    assert reach(v([], ["+config"]))
+    assert not reach(v(["+@slow", "+@read", "-@admin", "-@dangerous"]))
+    assert not reach(v([], ["+get"]))
     view = redis_admin._acl_view(
         {"flags": ["on"], "categories": ["+@all"], "commands": [], "passwords": ["x"]}
     )

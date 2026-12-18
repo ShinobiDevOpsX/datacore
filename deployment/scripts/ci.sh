@@ -30,9 +30,11 @@ case "${1:-}" in
     prefix="${DATACORE_IMAGE_PREFIX:?set DATACORE_IMAGE_PREFIX, e.g. ghcr.io/<owner>/datacore-}"
     rev="$(git -C "$ROOT" rev-parse HEAD)"
     lbl=(--label "org.opencontainers.image.revision=$rev" --label "org.opencontainers.image.version=$tag")
-    docker build -q --target runtime "${lbl[@]}" -t "${prefix}backend:$tag" "$ROOT/backend"
-    docker build -q "${lbl[@]}" -t "${prefix}frontend:$tag" "$ROOT/frontend"
-    docker build -q "${lbl[@]}" --build-arg "BASE=${prefix}backend:$tag" -t "${prefix}backup:$tag" "$ROOT/deployment/backup"
+    # Fresh base images and packages every release: a cached `apk upgrade` layer can carry
+    # an OS package with a fixed CVE (D-139). The backup image builds on the local backend.
+    docker build -q --pull --no-cache --target runtime "${lbl[@]}" -t "${prefix}backend:$tag" "$ROOT/backend"
+    docker build -q --pull --no-cache "${lbl[@]}" -t "${prefix}frontend:$tag" "$ROOT/frontend"
+    docker build -q --no-cache "${lbl[@]}" --build-arg "BASE=${prefix}backend:$tag" -t "${prefix}backup:$tag" "$ROOT/deployment/backup"
     ;;
   *) echo "usage: ci.sh test | images <tag>" >&2; exit 2 ;;
 esac

@@ -426,6 +426,16 @@ function AclUsers({ ep }: { ep: RedisEndpoint }) {
                         <span className="text-xs text-muted-foreground" title={`Not changed from DataCore: ${String(r.protected)}`}>
                           Protected
                         </span>
+                      ) : r.needs_safer_rules ? (
+                        <span className="inline-flex flex-wrap items-center gap-2">
+                          <span
+                            className="text-xs text-warning"
+                            title="Made before DataCore removed administrative and dangerous commands from categories. Edit its rules and save them again; until then its password can't be changed and it can't be enabled."
+                          >
+                            Re-save rules
+                          </span>
+                          <AclUserActions endpointId={id} row={r} />
+                        </span>
                       ) : (
                         <AclUserActions endpointId={id} row={r} />
                       ),

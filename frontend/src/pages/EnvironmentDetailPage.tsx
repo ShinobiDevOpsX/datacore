@@ -13,6 +13,8 @@ import {
   useUpdateEnvironment,
 } from '@/features/environments/api'
 import { EnvBadges, HealthBadge, StatusBadge } from '@/features/environments/badges'
+import { SecretLocation } from '@/features/environments/SecretLocation'
+import { DeleteButton, DeletePanel } from '@/features/environments/DeleteEnvironment'
 import { EndpointForm } from '@/features/environments/EndpointForm'
 import { type ClusterInfo, type EndpointInfo, type EnvironmentDetail, ENGINES, engineLabel, type Status } from '@/types/environments'
 
@@ -229,6 +231,7 @@ export function EnvironmentDetailPage() {
   const { id } = useParams()
   const env = useEnvironment(id)
   const [editing, setEditing] = useState(false)
+  const [deleting, setDeleting] = useState(false)
 
   if (env.isError) return <ErrorText>{errorText(env.error)}</ErrorText>
   if (!env.data) return null
@@ -257,13 +260,16 @@ export function EnvironmentDetailPage() {
                     </Button>
                   )}
                   <StatusActions target={{ kind: 'environments', id: e.id }} status={e.status} label="environment" />
+                  {e.can_set_secret_scope && !deleting && <DeleteButton onClick={() => setDeleting(true)} />}
                 </span>
               )}
             </div>
             <CardDescription>
               {e.description || 'No description.'} <span className="font-mono">({e.slug})</span>
             </CardDescription>
+            {deleting && <DeletePanel env={e} onClose={() => setDeleting(false)} />}
             {archived && <CardDescription>This environment is archived and read-only.</CardDescription>}
+            <SecretLocation env={e} />
           </>
         )}
       </Card>

@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from uuid import UUID
 
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, object_session
 
 from app.adapters.base import ProbeError, Target, allowed_address
 from app.adapters.probes import probe
@@ -21,7 +21,7 @@ from app.integrations.secrets import SecretProvider, SecretRef, SecretUnavailabl
 from app.modules.access.authz import Actor
 from app.modules.audit.service import AuditInput, record_event
 from app.modules.environments.models import Cluster, Endpoint, Environment
-from app.modules.environments.service import effective_status
+from app.modules.environments.service import effective_status, secret_ref_inside
 
 log = logging.getLogger("datacore.connectivity")
 
@@ -46,7 +46,12 @@ def load_endpoint(
 
 
 def build_target(
-    settings: Settings, e: Endpoint, c: Cluster, *, manage: bool = False
+    settings: Settings,
+    e: Endpoint,
+    c: Cluster,
+    *,
+    manage: bool = False,
+    env: Environment | None = None,
 ) -> tuple[Target, SecretRef | None, SecretProvider]:
     """Allowlist first, then the secret: a refused target never causes a secret fetch.
     Shared by connection tests and every engine adapter (workers only). `manage` uses the
@@ -58,6 +63,21 @@ def build_target(
         # The Admin API is on the same host, so the same resolution applies.
         allowed_address(e.host, e.admin_port, settings.endpoint_allowed_networks)
     raw_ref = e.manage_secret_ref if manage else e.secret_ref
+    if raw_ref is not None:
+        # Checked again here, before any secret fetch: the reference must sit inside the
+        # endpoint's own environment's secret location (KI-139).
+        if env is None:
+            session = object_session(c)
+            env = session.get(Environment, c.environment_id) if session else None
+        if (
+            env is None
+            or env.id != c.environment_id
+            or not secret_ref_inside(env.secret_scope, raw_ref)
+        ):
+            raise ProbeError(
+                "This endpoint's secret isn't inside its environment's secret location."
+                " An admin must set the location or fix the reference."
+            )
     ref = SecretRef.from_json(raw_ref) if raw_ref else None
     secrets = provider(settings)
     password = secrets.get(ref) if ref else None

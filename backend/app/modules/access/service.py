@@ -190,6 +190,17 @@ async def _require_holds(
         raise AccessError("You can only grant permissions you hold yourself.")
 
 
+async def holds_everything_of(db: AsyncSession, actor: Actor, target_id: UUID) -> bool:
+    """True when the actor holds every permission the target is allowed, at the target's
+    scope. Account-recovery actions (password reset, MFA reset, invitation links) need it,
+    so a helpdesk role can't take over an account more privileged than its own (KI-143)."""
+    mine = await load_grants(db, actor.id) if actor.id else []
+    theirs = await load_grants(db, target_id)
+    return all(
+        evaluate(actor, g.permission, g.scope, mine).allowed for g in theirs if g.effect == "allow"
+    )
+
+
 async def access_admins_remaining(db: AsyncSession, *, excluding: UUID | None = None) -> int:
     """Active employees who could still manage access at org scope."""
     ids = (

@@ -363,3 +363,36 @@ def test_worker_reads_grants_at_execution_time(engine: Any) -> None:
         s.commit()
     assert task.load_grants(actor) == []
     assert task.load_grants(Actor(id=uuid.uuid4(), kind="employee")) == []
+
+
+def test_helpdesk_cannot_recover_more_privileged_accounts(engine: Any) -> None:
+    """KI-143: password reset, MFA reset and invitation links only for employees who hold
+    nothing the helper doesn't."""
+    helper_perms = (
+        "employee.read", "employee.password_reset", "employee.mfa_reset", "employee.invite",
+    )  # fmt: skip
+    _, helper = make(engine, perms=helper_perms)
+    admin_id, admin_email = make(engine, "admin")
+    peer_id, _ = make(engine, perms=("employee.read",))
+    with Browser() as a:
+        signed_in(a, admin_email)
+        invited = a.post(
+            "/api/employees",
+            {
+                "email": f"inv-{uuid.uuid4().hex[:8]}@example.com",
+                "display_name": "V",
+                "role": "viewer",
+            },
+        ).json()["employee_id"]
+    with Browser() as h:
+        signed_in(h, helper)
+        for url in (
+            f"/api/employees/{admin_id}/password-reset",
+            f"/api/employees/{admin_id}/mfa/reset",
+            f"/api/employees/{invited}/invite/resend",
+        ):
+            r = h.post(url)
+            assert r.status_code == 400 and "holds permissions you don't" in r.text, (url, r.text)
+        # Someone holding no more than the helper: allowed.
+        assert h.post(f"/api/employees/{peer_id}/password-reset").status_code == 200
+        assert h.post(f"/api/employees/{peer_id}/mfa/reset").status_code == 200

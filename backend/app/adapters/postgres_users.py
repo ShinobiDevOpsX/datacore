@@ -35,6 +35,7 @@ from pydantic import Field, ValidationInfo, field_validator, model_validator
 
 from app.adapters.base import ProbeError, Target, scrub
 from app.adapters.postgres_admin import (
+    INHERITS_ADMIN,
     NEW_ROLE_PATTERN,
     PRIVILEGES,
     Name,
@@ -501,6 +502,8 @@ def _protected_reason(r: dict[str, Any], protected: set[str]) -> str | None:
         return "superuser"
     if r["rolcreaterole"] or r["rolreplication"] or r["rolbypassrls"]:
         return "administrative role"
+    if r.get("inherits_admin"):
+        return "member of an administrative role"
     if r["rolcreatedb"]:
         return CREATEDB_ONLY
     return None
@@ -530,7 +533,11 @@ def _check_deletable(guard: _Guard, name: str) -> dict[str, Any]:
         raise ProbeError("DataCore doesn't change the logins it connects with.")
     r = guard.role(name)
     if r["rolcreatedb"] and not (
-        r["rolsuper"] or r["rolcreaterole"] or r["rolreplication"] or r["rolbypassrls"]
+        r["rolsuper"]
+        or r["rolcreaterole"]
+        or r["rolreplication"]
+        or r["rolbypassrls"]
+        or r["inherits_admin"]
     ):
         if name.startswith("pg_"):
             raise ProbeError(f"{name!r} is a privileged role; change it outside DataCore.")
@@ -825,9 +832,9 @@ def apply_drop(t: Target, p: DropUser, protected: set[str]) -> dict[str, Any]:
 # ------------------------------------------------------------------ overview
 
 
-Q_ROLES = """
+Q_ROLES = f"""
 SELECT r.rolname, r.rolcanlogin, r.rolsuper, r.rolcreaterole, r.rolcreatedb,
-       r.rolreplication, r.rolbypassrls, r.rolconnlimit,
+       r.rolreplication, r.rolbypassrls, r.rolconnlimit, {INHERITS_ADMIN} AS inherits_admin,
        ARRAY(SELECT b.rolname FROM pg_auth_members m JOIN pg_roles b ON b.oid = m.roleid
              WHERE m.member = r.oid ORDER BY b.rolname) AS member_of
 FROM pg_roles r WHERE r.rolname !~ '^pg_' ORDER BY NOT r.rolcanlogin, r.rolname LIMIT 1000"""

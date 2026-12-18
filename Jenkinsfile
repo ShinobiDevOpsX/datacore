@@ -24,6 +24,13 @@ def IMAGE_PREFIX = 'ghcr.io/shinobidevopsx/datacore-'
 def IMAGES = ['backend', 'frontend', 'backup']
 // Only builds of these branches push images.
 def PUSH_BRANCHES = ['main']
+// Pull requests are built only when opened by these GitHub users (KI-147): a build runs
+// the pull request's own scripts with the host's Docker, on the host that holds the push
+// and deploy credentials. Others' pull requests stop before anything of theirs runs; a
+// trusted person can push the change to a branch of their own to have it built.
+// Keep the Multibranch job's "Trust" setting at "From users with Admin or Write
+// permission", so an untrusted pull request can't edit this list for its own build.
+def TRUSTED_PR_AUTHORS = ['ShinobiDevOpsX']
 // --------------------------------------------------------------
 
 pipeline {
@@ -38,6 +45,17 @@ pipeline {
     }
 
     stages {
+        stage('Check who opened it') {
+            when { expression { env.CHANGE_ID != null } }
+            steps {
+                script {
+                    if (!TRUSTED_PR_AUTHORS.contains(env.CHANGE_AUTHOR)) {
+                        error("Pull request by ${env.CHANGE_AUTHOR} is not built automatically: only pull requests from the people in TRUSTED_PR_AUTHORS are (KI-147).")
+                    }
+                }
+            }
+        }
+
         stage('Prepare runner') {
             steps {
                 script {

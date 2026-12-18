@@ -125,7 +125,7 @@ def test_postgres_migrations(engine: Any, worker: None, pg_data: None) -> None: 
         )  # fmt: skip
         assert v2["analysis"]["destructive"] and v2["recovery_needed"]
         reasons = " ".join(" ".join(s["destructive"]) for s in v2["analysis"]["statements"])
-        assert "drops or deletes" in reasons and "Renaming" in reasons
+        assert "drops, clears or deletes" in reasons and "Renaming" in reasons
         r = _dry(b, v2["id"], staging)  # v1 was never applied, so widgets doesn't exist
         assert not r["ok"] and [x["status"] for x in r["results"]] == [
             "failed",

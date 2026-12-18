@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { apiGet, apiPost, apiRequest } from '@/services/api'
-import type { EndpointInput, EnvironmentDetail, EnvironmentSummary, JobInfo, Status } from '@/types/environments'
+import type { EndpointInput, EnvironmentDetail, EnvironmentSummary, JobInfo, SecretScope, Status } from '@/types/environments'
 
 const KEY = ['environments'] as const
 
@@ -35,6 +35,7 @@ export interface EnvironmentInput {
   slug?: string
   description: string
   is_production: boolean
+  secret_scope?: SecretScope
 }
 
 export const useCreateEnvironment = () =>

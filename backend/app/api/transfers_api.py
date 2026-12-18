@@ -532,6 +532,9 @@ async def resume(
     t = locked
     if not (t.state in ("failed", "cancelled") or _stalled(t, settings)):
         raise refused("Only failed, cancelled or stalled transfers can be resumed.")
+    if t.approval_id is not None and t.actor_id != actor.id:
+        # KI-148: an approved transfer runs under its requester's approval only.
+        raise refused("Only the person who started this approved transfer can resume it.")
     t.state, t.cancel_requested, t.run_id, t.finished_at = "queued", False, None, None
     await arecord_event(
         db,
