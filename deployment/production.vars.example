@@ -56,6 +56,9 @@ DATACORE_ENDPOINT_ALLOWED_NETWORKS=[]
 # Monitoring (optional; see compose.prod.monitoring.yaml).
 DATACORE_METRICS_ENABLED=false
 DATACORE_PROMETHEUS_URL=
+# If Prometheus needs a login: the username and an Infisical reference to the password.
+DATACORE_PROMETHEUS_USERNAME=
+DATACORE_PROMETHEUS_SECRET_REF=
 # Grafana panels on the Overview (D-149); empty: none. The frontend allows frames from it.
 DATACORE_GRAFANA_URL=
 

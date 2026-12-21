@@ -55,6 +55,9 @@ x-worker-env: &worker-env
   # Endpoint passwords are read at run time with the same machine identity (D-041, D-043).
   DATACORE_SECRET_PROVIDER: infisical
   DATACORE_ENDPOINT_ALLOWED_NETWORKS: ${DATACORE_ENDPOINT_ALLOWED_NETWORKS:?set in production.vars}
+  # Prometheus login (D-093): username and an Infisical reference, never the password.
+  DATACORE_PROMETHEUS_USERNAME: ${DATACORE_PROMETHEUS_USERNAME:-}
+  DATACORE_PROMETHEUS_SECRET_REF: ${DATACORE_PROMETHEUS_SECRET_REF:-}
 
 x-backend: &backend
   image: ${DATACORE_IMAGE_PREFIX:-datacore-}backend:${DATACORE_VERSION:?set in production.vars}

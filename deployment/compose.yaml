@@ -118,6 +118,9 @@ services:
       DATACORE_DEV_SECRETS_FILE: /run/datacore/dev-secrets.json
       # CIDRs endpoints may resolve into; empty refuses every connection (D-042).
       DATACORE_ENDPOINT_ALLOWED_NETWORKS: ${DATACORE_ENDPOINT_ALLOWED_NETWORKS:-[]}
+      # Prometheus login (D-093): username and a secret reference, never the password.
+      DATACORE_PROMETHEUS_USERNAME: ${DATACORE_PROMETHEUS_USERNAME:-}
+      DATACORE_PROMETHEUS_SECRET_REF: ${DATACORE_PROMETHEUS_SECRET_REF:-}
     volumes: ["./secrets:/run/datacore:ro"]
     # egress: managed engines (e.g. over NetBird), limited by DATACORE_ENDPOINT_ALLOWED_NETWORKS.
     networks: [internal, egress]
