@@ -1,20 +1,15 @@
-import { ExternalLink } from 'lucide-react'
 import { lazy, Suspense, useMemo, useState } from 'react'
 import { Badge } from '@/components/ui/badge'
-import { Button, ErrorText, Field, Input } from '@/components/ui/form'
+import { Button, ErrorText, Field } from '@/components/ui/form'
 import { errorText } from '@/features/employees/errors'
 import {
-  type GrafanaLink,
   type PromMeasure,
   type Watched,
-  useAddGrafanaLink,
   useClearTarget,
-  useGrafanaLinks,
   useMonitoringConfig,
   usePromLabels,
   usePromNow,
   usePromRange,
-  useRemoveGrafanaLink,
   useSetTarget,
 } from '@/features/monitoring/api'
 import { formatBytes } from '@/features/postgres/api'
@@ -131,90 +126,13 @@ function PromTrend({ w }: { w: Watched }) {
   )
 }
 
-export function GrafanaList({ links, canManage }: { links: GrafanaLink[]; canManage: boolean }) {
-  const remove = useRemoveGrafanaLink()
-  if (links.length === 0) return null
-  return (
-    <ul className="flex flex-wrap gap-x-3 gap-y-1 text-sm">
-      {links.map((l) => (
-        <li key={l.id} className="flex items-center gap-1">
-          <a className="inline-flex items-center gap-1 hover:underline" href={l.url} target="_blank" rel="noopener noreferrer">
-            {l.title} <ExternalLink className="size-3" aria-hidden />
-          </a>
-          {canManage && (
-            <button
-              type="button"
-              className="text-xs text-muted-foreground hover:text-destructive"
-              aria-label={`Remove Grafana link ${l.title}`}
-              disabled={remove.isPending}
-              onClick={() => remove.mutate(l.id)}
-            >
-              ✕
-            </button>
-          )}
-        </li>
-      ))}
-    </ul>
-  )
-}
-
-export function AddGrafanaLink({ target, base }: { target: { environment_id: string } | { endpoint_id: string }; base: string }) {
-  const [open, setOpen] = useState(false)
-  const [title, setTitle] = useState('')
-  const [url, setUrl] = useState(`${base}/d/`)
-  const add = useAddGrafanaLink()
-  const id = 'endpoint_id' in target ? target.endpoint_id : target.environment_id
-  if (!open)
-    return (
-      <Button variant="secondary" onClick={() => setOpen(true)}>
-        Add Grafana link
-      </Button>
-    )
-  return (
-    <form
-      className="grid gap-2 rounded-md border border-border p-3 sm:grid-cols-3"
-      onSubmit={(e) => {
-        e.preventDefault()
-        add.mutate(
-          { title: title.trim(), url: url.trim(), ...target },
-          {
-            onSuccess: () => {
-              setOpen(false)
-              setTitle('')
-              setUrl(`${base}/d/`)
-            },
-          },
-        )
-      }}
-    >
-      <Field id={`gt-${id}`} label="Title">
-        <Input id={`gt-${id}`} value={title} maxLength={100} onChange={(e) => setTitle(e.target.value)} />
-      </Field>
-      <Field id={`gu-${id}`} label={`Address (starts with ${base})`}>
-        <Input id={`gu-${id}`} value={url} maxLength={1000} onChange={(e) => setUrl(e.target.value)} />
-      </Field>
-      <div className="flex items-end gap-2">
-        <Button type="submit" disabled={add.isPending || !title.trim() || !url.trim()}>
-          Add link
-        </Button>
-        <Button variant="secondary" onClick={() => setOpen(false)}>
-          Cancel
-        </Button>
-      </div>
-      {add.isError && <ErrorText>{errorText(add.error)}</ErrorText>}
-    </form>
-  )
-}
-
 export function ServerPanel({ w }: { w: Watched }) {
   const config = useMonitoringConfig()
-  const links = useGrafanaLinks()
   const clear = useClearTarget(w.id)
   const [editing, setEditing] = useState(false)
   const cfg = config.data
   const mapped = Boolean(w.prom_host)
   const now = usePromNow(w.id, Boolean(cfg?.prometheus && mapped))
-  const mine = (links.data ?? []).filter((l) => l.endpoint_id === w.id)
   if (!cfg) return null
   return (
     <div className="space-y-3 rounded-md border border-border p-3">
@@ -278,13 +196,6 @@ export function ServerPanel({ w }: { w: Watched }) {
           )}
           {clear.isError && <ErrorText>{errorText(clear.error)}</ErrorText>}
         </>
-      )}
-      {(mine.length > 0 || (cfg.can_manage && cfg.grafana_url)) && (
-        <div className="space-y-2 border-t border-border pt-2">
-          <p className="text-xs font-medium">Grafana</p>
-          <GrafanaList links={mine} canManage={cfg.can_manage} />
-          {cfg.can_manage && cfg.grafana_url && <AddGrafanaLink target={{ endpoint_id: w.id }} base={cfg.grafana_url} />}
-        </div>
       )}
     </div>
   )

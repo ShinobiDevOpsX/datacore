@@ -128,11 +128,10 @@ export const useAddLink = (id: string) =>
   )
 export const useRemoveLink = (id: string) => useServiceMutation((lid: string) => apiPost(`/monitoring/services/${id}/links/${lid}/delete`))
 
-// ---------------------------------------------------------------- Prometheus and Grafana (12b)
+// ---------------------------------------------------------------- Prometheus (12b)
 
 export interface MonitoringConfig {
   prometheus: boolean
-  grafana_url: string | null
   can_manage: boolean
 }
 
@@ -150,14 +149,6 @@ export interface PromNow {
   container: string | null
   figures: Partial<Record<PromMeasure, number | null>>
   exporter_up: boolean | null
-}
-
-export interface GrafanaLink {
-  id: string
-  environment_id: string | null
-  endpoint_id: string | null
-  title: string
-  url: string
 }
 
 export const useMonitoringConfig = () =>
@@ -198,10 +189,3 @@ export const useSetTarget = (id: string) =>
   useMonitoringMutation((b: { host: string; container: string | null }) => apiPost(`/monitoring/endpoints/${id}/target`, b))
 export const useClearTarget = (id: string) => useMonitoringMutation(() => apiPost(`/monitoring/endpoints/${id}/target/delete`))
 
-export const useGrafanaLinks = () =>
-  useQuery({ queryKey: ['monitoring', 'grafana'], queryFn: () => apiGet<GrafanaLink[]>('/monitoring/grafana-links') })
-export const useAddGrafanaLink = () =>
-  useMonitoringMutation((b: { title: string; url: string; environment_id?: string; endpoint_id?: string }) =>
-    apiPost<{ id: string }>('/monitoring/grafana-links', b),
-  )
-export const useRemoveGrafanaLink = () => useMonitoringMutation((id: string) => apiPost(`/monitoring/grafana-links/${id}/delete`))

@@ -131,6 +131,8 @@ class ClusterIn(BaseModel):
 class ClusterPatch(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=100)
     description: str | None = Field(default=None, max_length=2000)
+    # Only between Kafka and Redpanda (same protocol); other engines are fixed.
+    engine: Literal["kafka", "redpanda"] | None = None
 
 
 Role = Literal["primary", "replica"]

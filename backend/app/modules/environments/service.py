@@ -682,6 +682,24 @@ async def create_cluster(
     return c
 
 
+KAFKA_FAMILY = ("kafka", "redpanda")
+
+
+async def _switch_engine(db: AsyncSession, c: Cluster, engine: str) -> str:
+    """Kafka and Redpanda speak the same protocol, so a cluster registered as the wrong one
+    can switch; endpoints, logins and history stay. Every other engine is fixed. Switching
+    to Kafka drops each endpoint's Admin API port (Redpanda only); stored versions reset
+    until the next check."""
+    if c.engine not in KAFKA_FAMILY or engine not in KAFKA_FAMILY:
+        raise Refused("A cluster's engine can only switch between Kafka and Redpanda.")
+    eps = (await db.execute(select(Endpoint).where(Endpoint.cluster_id == c.id))).scalars()
+    for ep in eps:
+        if engine == "kafka":
+            ep.admin_port = None
+        ep.engine_version = None
+    return engine
+
+
 async def update_cluster(
     db: AsyncSession, actor: Actor, cluster_id: UUID, changes: dict[str, Any]
 ) -> Cluster:
@@ -694,6 +712,8 @@ async def update_cluster(
         clean["name"] = clean_name(changes["name"])
     if "description" in changes:
         clean["description"] = changes["description"].strip()
+    if changes.get("engine") not in (None, c.engine):
+        clean["engine"] = await _switch_engine(db, c, changes["engine"])
     before = _snapshot(c, clean)
     for key, value in clean.items():
         setattr(c, key, value)

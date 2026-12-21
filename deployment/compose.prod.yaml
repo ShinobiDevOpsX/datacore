@@ -43,7 +43,6 @@ x-backend-env: &backend-env
   DATACORE_SMTP_USERNAME: ${DATACORE_SMTP_USERNAME:-}
   DATACORE_MAIL_FROM: ${DATACORE_MAIL_FROM:?set in production.vars}
   DATACORE_PROMETHEUS_URL: ${DATACORE_PROMETHEUS_URL:-}
-  DATACORE_GRAFANA_URL: ${DATACORE_GRAFANA_URL:-}
 
 # What each service reads from Infisical (NAME, NAME=TARGET, ?NAME optional). Least privilege:
 # only the API gets the SMTP password and metrics token; only migrate gets the owner login.

@@ -3,7 +3,6 @@
 #   docker compose -f compose.yaml -f compose.monitoring.yaml up -d
 # and set in deployment/.env (no secrets in this file):
 #   DATACORE_PROMETHEUS_URL=http://<prometheus container>:9090
-#   DATACORE_GRAFANA_URL=https://<your Grafana address>
 # If Prometheus needs a login, add DATACORE_PROMETHEUS_USERNAME (optional) and
 # DATACORE_PROMETHEUS_SECRET_REF (an Infisical reference, never the value) to the worker.
 # Only this worker joins the network; the API, other workers and the frontend don't.

@@ -95,8 +95,6 @@ class Settings(BaseSettings):
     prometheus_container_label: str = Field(
         default="name", pattern=r"^[A-Za-z_][A-Za-z0-9_]{0,63}$"
     )
-    # Grafana dashboard links must start with this address.
-    grafana_url: str | None = None
     # DataCore's own /metrics (outside /api, so the web proxy never forwards it).
     metrics_enabled: bool = False
     metrics_token: SecretStr | None = None
@@ -111,7 +109,7 @@ class Settings(BaseSettings):
                 raise ValueError("not allowed in prod: " + "; ".join(problems))
         for cidr in self.endpoint_allowed_networks:
             ipaddress.ip_network(cidr, strict=False)
-        for field in ("prometheus_url", "grafana_url"):
+        for field in ("prometheus_url",):
             value = getattr(self, field)
             if value is not None:
                 setattr(self, field, _base_url(value, field) if value.strip() else None)

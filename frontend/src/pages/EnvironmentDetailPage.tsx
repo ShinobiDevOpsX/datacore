@@ -10,6 +10,7 @@ import {
   useCreateCluster,
   useEnvironment,
   useSetStatus,
+  useSwitchEngine,
   useUpdateEnvironment,
 } from '@/features/environments/api'
 import { EnvBadges, HealthBadge, StatusBadge } from '@/features/environments/badges'
@@ -140,6 +141,32 @@ function TestButton({ envId, endpoint }: { envId: string; endpoint: EndpointInfo
   )
 }
 
+function SwitchEngine({ cluster }: { cluster: ClusterInfo }) {
+  const sw = useSwitchEngine()
+  const to = cluster.engine === 'kafka' ? 'redpanda' : 'kafka'
+  const note =
+    to === 'redpanda'
+      ? 'Set each endpoint\'s Admin API port afterwards (normally 9644) so users and versions work.'
+      : 'Each endpoint\'s Admin API port is removed (Redpanda only).'
+  return (
+    <span className="inline-flex flex-col items-end gap-1">
+      <Button
+        variant="secondary"
+        className="px-2 py-1 text-xs"
+        disabled={sw.isPending}
+        title="Kafka and Redpanda use the same protocol: endpoints, logins and history stay."
+        onClick={() =>
+          window.confirm(`Switch ${cluster.name} to ${engineLabel(to)}? ${note}`) &&
+          sw.mutate({ clusterId: cluster.id, engine: to })
+        }
+      >
+        Switch to {engineLabel(to)}
+      </Button>
+      {sw.isError && <ErrorText>{errorText(sw.error)}</ErrorText>}
+    </span>
+  )
+}
+
 function ClusterCard({ envId, cluster, readOnly }: { envId: string; cluster: ClusterInfo; readOnly: boolean }) {
   const [editing, setEditing] = useState<string | null>(null) // endpoint id, or 'new'
   const canManage = cluster.can_manage && !readOnly && cluster.status !== 'archived'
@@ -151,7 +178,10 @@ function ClusterCard({ envId, cluster, readOnly }: { envId: string; cluster: Clu
           <span className="text-sm text-muted-foreground">{engineLabel(cluster.engine)}</span>
           <StatusBadge status={cluster.status} />
         </div>
-        {cluster.can_manage && !readOnly && <StatusActions target={{ kind: 'clusters', id: cluster.id }} status={cluster.status} label="cluster" />}
+        <div className="flex flex-wrap items-center gap-2">
+          {canManage && (cluster.engine === 'kafka' || cluster.engine === 'redpanda') && <SwitchEngine cluster={cluster} />}
+          {cluster.can_manage && !readOnly && <StatusActions target={{ kind: 'clusters', id: cluster.id }} status={cluster.status} label="cluster" />}
+        </div>
       </div>
       {cluster.endpoints.length === 0 && editing !== 'new' && (
         <p className="text-sm text-muted-foreground">No endpoints {canManage ? 'yet' : 'visible to you'}.</p>

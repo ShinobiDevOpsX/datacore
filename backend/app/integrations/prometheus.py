@@ -16,6 +16,7 @@ from typing import Any
 
 from app.adapters.base import ProbeError, scrub
 from app.core.config import Settings
+from app.core.http import USER_AGENT
 
 VALUE = re.compile(r"^[A-Za-z0-9_.:@/-]{1,128}$")
 MAX_BYTES = 2 * 1024 * 1024
@@ -102,7 +103,9 @@ class Client:
 
     def get(self, path: str, params: list[tuple[str, str]]) -> Any:
         url = f"{self.base}{path}?{urllib.parse.urlencode(params)}"
-        req = urllib.request.Request(url, headers={"Accept": "application/json"})  # noqa: S310
+        req = urllib.request.Request(  # noqa: S310
+            url, headers={"Accept": "application/json", "User-Agent": USER_AGENT}
+        )
         if self.auth:
             req.add_header("Authorization", self.auth)
         try:

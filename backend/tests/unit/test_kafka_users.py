@@ -73,3 +73,18 @@ def test_endpoint_superusers_field() -> None:
     for engine, value in (("postgresql", []), ("kafka", ["a b"]), ("kafka", "admin")):
         with pytest.raises(envs.Refused):
             clean(engine, {"superusers": value})
+
+
+def test_user_api_missing_points_to_redpanda_switch() -> None:
+    from types import SimpleNamespace
+
+    from app.adapters import kafka_catalog
+
+    def conn(cluster_id: str) -> object:
+        return SimpleNamespace(
+            wait=lambda f: f,
+            admin=SimpleNamespace(describe_cluster=lambda: SimpleNamespace(cluster_id=cluster_id)),
+        )
+
+    assert "Switch to Redpanda" in kafka_catalog._no_user_api(conn("redpanda.60376e6d"))
+    assert "KIP-554" in kafka_catalog._no_user_api(conn("Xk2-abc"))

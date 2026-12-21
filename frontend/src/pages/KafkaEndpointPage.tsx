@@ -48,6 +48,12 @@ function Cluster({ id, cluster }: { id: string; cluster: ReturnType<typeof useKa
         <QueryState query={cluster}>
           {row && (
             <>
+              {row.redpanda_detected === true && (
+                <ErrorText>
+                  These brokers are Redpanda, but the cluster is registered as Kafka. An Admin can switch the cluster to Redpanda
+                  on the Environments page and set the endpoint&apos;s Admin API port, so users and versions work.
+                </ErrorText>
+              )}
               <Pairs
                 data={{
                   'Cluster ID': row.cluster_id,

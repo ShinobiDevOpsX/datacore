@@ -219,6 +219,9 @@ def _cluster(c: Conn, p: dict[str, Any]) -> dict[str, Any]:
         "engine": c.t.engine,
         "version": None,
         "health": None,
+        # Registered as Kafka but the brokers are Redpanda (an Admin can switch the engine).
+        "redpanda_detected": c.t.engine == "kafka"
+        and str(d.cluster_id or "").startswith("redpanda."),
     }
     if c.t.engine == "redpanda":
         info = admin_api(c.t, "/v1/brokers")
@@ -487,6 +490,25 @@ def _admin_refused(e: AdminApiError, doing: str) -> ProbeError:
     return ProbeError(f"Redpanda's admin API refused: {e.message}")
 
 
+def is_redpanda(c: Conn) -> bool:
+    """Redpanda reports a cluster ID starting with "redpanda."."""
+    try:
+        cid = c.wait(c.admin.describe_cluster()).cluster_id
+    except Exception:  # only a hint for an error message
+        return False
+    return str(cid or "").startswith("redpanda.")
+
+
+def _no_user_api(c: Conn) -> str:
+    if is_redpanda(c):
+        return (
+            "This cluster is Redpanda but is registered as Kafka. An Admin can use Switch to"
+            " Redpanda on the cluster (Environments page) and set the"
+            " endpoint's Admin API port; users are then managed through Redpanda's admin API."
+        )
+    return "The broker doesn't support Kafka's user API (KIP-554, Kafka 2.7 or later)."
+
+
 def scram_users(c: Conn) -> dict[str, list[str]]:
     """User name to SCRAM mechanisms. Kafka: DescribeUserScramCredentials (KIP-554);
     Redpanda: its admin API (it doesn't support KIP-554), which doesn't say the mechanism."""
@@ -505,6 +527,8 @@ def scram_users(c: Conn) -> dict[str, list[str]]:
     except KafkaException as exc:
         if "AUTHORIZATION" in str(exc).upper():
             raise ProbeError("This endpoint's login may not list users.") from None
+        if "UNSUPPORTED_FEATURE" in str(exc).upper():
+            raise ProbeError(_no_user_api(c)) from None
         raise
     return {
         str(u): sorted(str(_name(i.mechanism)).replace("_", "-") for i in d.scram_credential_infos)

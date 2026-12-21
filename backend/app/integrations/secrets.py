@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from app.core.config import Settings
+from app.core.http import USER_AGENT
 
 
 class SecretUnavailable(Exception):
@@ -109,7 +110,7 @@ class InfisicalProvider:
             req = urllib.request.Request(  # noqa: S310 (operator-configured https URL)
                 f"{self.url}/api/v1/auth/universal-auth/login",
                 data=body,
-                headers={"Content-Type": "application/json"},
+                headers={"Content-Type": "application/json", "User-Agent": USER_AGENT},
                 method="POST",
             )
             data = self._request(req)
@@ -132,7 +133,8 @@ class InfisicalProvider:
             + urllib.parse.urlencode(params)
         )
         req = urllib.request.Request(  # noqa: S310
-            url, headers={"Authorization": f"Bearer {self._access_token()}"}
+            url,
+            headers={"Authorization": f"Bearer {self._access_token()}", "User-Agent": USER_AGENT},
         )
         try:
             data = self._request(req)

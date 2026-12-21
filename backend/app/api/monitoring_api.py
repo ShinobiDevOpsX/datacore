@@ -24,7 +24,7 @@ from app.api.engines import ask_worker, refused
 from app.auth.deps import DbDep, PrincipalDep, SettingsDep
 from app.core.logging import request_id_var
 from app.modules.access import service as access
-from app.modules.access.authz import PermissionDenied, evaluate
+from app.modules.access.authz import PermissionDenied
 from app.modules.audit.service import AuditInput, arecord_event
 from app.modules.environments import service as envs
 from app.modules.environments.models import Endpoint
@@ -32,7 +32,6 @@ from app.modules.migrations.models import Migration, MigrationRun, MigrationStag
 from app.modules.monitoring.models import (
     LINK_KINDS,
     EndpointMetric,
-    GrafanaLink,
     MonitoringTarget,
     Service,
     ServiceLink,
@@ -658,7 +657,6 @@ PROM_MEASURES = (
 
 class ConfigOut(BaseModel):
     prometheus: bool
-    grafana_url: str | None
     can_manage: bool
 
 
@@ -666,7 +664,6 @@ class ConfigOut(BaseModel):
 async def monitoring_config(principal: PrincipalDep, db: DbDep, settings: SettingsDep) -> ConfigOut:
     return ConfigOut(
         prometheus=settings.prometheus_url is not None,
-        grafana_url=settings.grafana_url,
         can_manage=await _org_can(db, principal.actor, "monitoring.manage"),
     )
 
@@ -787,120 +784,6 @@ async def clear_target(eid: UUID, principal: PrincipalDep, db: DbDep) -> Respons
     before = {"host": t.host, "container": t.container}
     await db.delete(t)
     await _audit(db, actor, "monitoring.target.clear", f"endpoint:{eid}", before=before)
-    await db.commit()
-    return Response(status_code=204)
-
-
-# ------------------------------------------------------------------ Grafana links
-
-
-class GrafanaLinkOut(BaseModel):
-    id: UUID
-    environment_id: UUID | None
-    endpoint_id: UUID | None
-    title: str
-    url: str
-
-
-class GrafanaLinkIn(BaseModel):
-    title: str = Field(min_length=1, max_length=100)
-    url: str = Field(min_length=1, max_length=1000)
-    environment_id: UUID | None = None
-    endpoint_id: UUID | None = None
-
-    @field_validator("title")
-    @classmethod
-    def _title(cls, v: str) -> str:
-        clean = _text(v)
-        if not clean:
-            raise ValueError("A title is required.")
-        return clean
-
-
-def grafana_url_ok(base: str, url: str) -> bool:
-    """Same scheme and host as the configured address, under its path, no login."""
-    from urllib.parse import urlsplit
-
-    b, u = urlsplit(base), urlsplit(url.strip())
-    if u.username or u.password or (u.scheme, u.netloc.lower()) != (b.scheme, b.netloc.lower()):
-        return False
-    root = b.path.rstrip("/")
-    return u.path == root or u.path.startswith(root + "/") or (not root and u.path in ("", "/"))
-
-
-async def _env_readable(db: Any, actor: Any) -> Any:
-    grants = await access.load_grants(db, actor.id) if actor.id else []
-
-    def can(env_id: UUID) -> bool:
-        return evaluate(actor, "monitoring.read", envs.env_scope(env_id), grants).allowed
-
-    return can
-
-
-@router.get("/monitoring/grafana-links", response_model=list[GrafanaLinkOut])
-async def grafana_links(principal: PrincipalDep, db: DbDep) -> list[GrafanaLinkOut]:
-    actor = principal.actor
-    eps, _ = await _watched(db, actor)
-    can_env = await _env_readable(db, actor)
-    rows = (await db.scalars(select(GrafanaLink).order_by(GrafanaLink.title))).all()
-    return [
-        GrafanaLinkOut(
-            id=r.id,
-            environment_id=r.environment_id,
-            endpoint_id=r.endpoint_id,
-            title=r.title,
-            url=r.url,
-        )
-        for r in rows
-        if (r.endpoint_id is not None and r.endpoint_id in eps)
-        or (r.environment_id is not None and can_env(r.environment_id))
-    ]
-
-
-@router.post("/monitoring/grafana-links", status_code=201)
-async def add_grafana_link(
-    body: GrafanaLinkIn, principal: PrincipalDep, db: DbDep, settings: SettingsDep
-) -> dict[str, Any]:
-    actor = principal.actor
-    await _require_manage(db, actor)
-    if settings.grafana_url is None:
-        raise refused("Grafana's address isn't configured for DataCore.")
-    if (body.environment_id is None) == (body.endpoint_id is None):
-        raise refused("Choose an environment or an endpoint.")
-    if not grafana_url_ok(settings.grafana_url, body.url):
-        raise refused(f"Grafana links must start with {settings.grafana_url}.")
-    eps, can = await _watched(db, actor)
-    if body.endpoint_id is not None and body.endpoint_id not in can:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Endpoint not found.")
-    if body.environment_id is not None and body.environment_id not in {
-        w.environment_id for w in eps.values()
-    }:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Environment not found.")
-    link = GrafanaLink(
-        id=uuid4(), environment_id=body.environment_id, endpoint_id=body.endpoint_id,
-        title=body.title, url=body.url.strip(),
-    )  # fmt: skip
-    db.add(link)
-    lid = link.id
-    await _audit(
-        db, actor, "monitoring.grafana.add", f"grafana_link:{lid}", title=body.title,
-        url=link.url, environment_id=str(body.environment_id) if body.environment_id else None,
-        endpoint_id=str(body.endpoint_id) if body.endpoint_id else None,
-    )  # fmt: skip
-    await db.commit()
-    return {"id": str(lid)}
-
-
-@router.post("/monitoring/grafana-links/{lid}/delete")
-async def remove_grafana_link(lid: UUID, principal: PrincipalDep, db: DbDep) -> Response:
-    actor = principal.actor
-    await _require_manage(db, actor)
-    link = await db.get(GrafanaLink, lid, with_for_update=True)
-    if link is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Link not found.")
-    detail = {"title": link.title, "url": link.url}
-    await db.delete(link)
-    await _audit(db, actor, "monitoring.grafana.remove", f"grafana_link:{lid}", **detail)
     await db.commit()
     return Response(status_code=204)
 

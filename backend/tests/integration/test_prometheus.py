@@ -1,11 +1,9 @@
-"""Prometheus mapping and figures, Grafana links, DataCore /metrics (Phase 12b)."""
-# ruff: noqa: E501  (long literal rows in test setup)
+"""Prometheus mapping and figures, DataCore /metrics (Phase 12b)."""
 
 import json
 import threading
 import time
 import urllib.parse
-import uuid
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -17,7 +15,6 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.adapters.base import ProbeError
-from app.api.monitoring_api import grafana_url_ok
 from app.core import config, rpc
 from app.core.config import Settings
 from app.integrations import prometheus, secrets
@@ -110,7 +107,6 @@ def stub(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[Stub
         "prometheus_url": s.url,
         "prometheus_username": "datacore",
         "prometheus_secret_ref": json.dumps(PROM_REF),
-        "grafana_url": "https://grafana.example.com/g",
     }
     settings = config.get_settings().model_copy(update=overrides)
     monkeypatch.setattr(config, "get_settings", lambda: settings)
@@ -142,11 +138,7 @@ def test_prometheus_api(engine: Any, stub: tuple[Stub, dict[str, Any]]) -> None:
         _grant(engine, scoped_id, "viewer", other["id"])
         base = f"/api/monitoring/endpoints/{ep['id']}"
         cfg = _ok(b.get("/api/monitoring/config"))
-        assert cfg == {
-            "prometheus": True,
-            "grafana_url": "https://grafana.example.com/g",
-            "can_manage": True,
-        }
+        assert cfg == {"prometheus": True, "can_manage": True}
 
         res = b.get(f"{base}/prometheus")
         assert res.status_code == 400 and "isn't mapped" in _msg(res)
@@ -243,80 +235,14 @@ def test_prometheus_api(engine: Any, stub: tuple[Stub, dict[str, Any]]) -> None:
 
 def test_not_configured(engine: Any) -> None:  # noqa: F811
     _, admin = make(engine, "admin")
-    with Browser(prometheus_url=None, grafana_url=None) as b:
+    with Browser(prometheus_url=None) as b:
         signed_in(b, admin)
         ep = _endpoint(b, _cluster(b, _env(b)["id"], "postgresql")["id"])
         assert _ok(b.get("/api/monitoring/config"))["prometheus"] is False
         res = b.get(f"/api/monitoring/endpoints/{ep['id']}/prometheus")
         assert res.status_code == 400 and "isn't configured" in _msg(res)
-        res = b.post(
-            "/api/monitoring/grafana-links",
-            {"title": "x", "url": "https://g/x", "endpoint_id": ep["id"]},
-        )
-        assert res.status_code == 400 and "isn't configured" in _msg(res)
-
-
-def test_grafana_links(engine: Any) -> None:  # noqa: F811
-    _, admin = make(engine, "admin")
-    scoped_id, scoped = make(engine)
-    g = "https://grafana.example.com/g"
-    with Browser(grafana_url=g) as b, Browser(grafana_url=g) as v:
-        signed_in(b, admin)
-        env, other = _env(b), _env(b)
-        ep = _endpoint(b, _cluster(b, env["id"], "postgresql")["id"])
-        ep2 = _endpoint(b, _cluster(b, other["id"], "postgresql")["id"])
-        _grant(engine, scoped_id, "viewer", other["id"])
-        url = "/api/monitoring/grafana-links"
-        for bad in ("https://evil.example.com/g/d/1", "http://grafana.example.com/g/d/1",
-                    "https://grafana.example.com/other/d/1", "https://grafana.example.com/gx",
-                    "https://user:pw@grafana.example.com/g/d/1", "javascript:alert(1)"):  # fmt: skip
-            res = b.post(url, {"title": "x", "url": bad, "endpoint_id": ep["id"]})
-            assert res.status_code == 400 and "must start with" in _msg(res), bad
-        res = b.post(url, {"title": "x", "url": f"{g}/d/1"})
-        assert res.status_code == 400 and "Choose an environment or an endpoint" in _msg(res)
-        assert (
-            b.post(
-                url, {"title": "x", "url": f"{g}/d/1", "endpoint_id": str(uuid.uuid4())}
-            ).status_code
-            == 404
-        )
-        l1 = _ok(
-            b.post(
-                url,
-                {
-                    "title": "PG overview",
-                    "url": f"{g}/d/pg?var-host=tsukuyomi",
-                    "endpoint_id": ep["id"],
-                },
-            ),
-            201,
-        )["id"]
-        l2 = _ok(
-            b.post(url, {"title": "Env board", "url": f"{g}/d/env", "environment_id": other["id"]}),
-            201,
-        )["id"]
-        l3 = _ok(
-            b.post(url, {"title": "Other PG", "url": f"{g}/d/pg2", "endpoint_id": ep2["id"]}), 201
-        )["id"]
-        mine = {x["id"] for x in _ok(b.get(url))}
-        assert {l1, l2, l3} <= mine
-
-        signed_in(v, scoped)
-        seen = {x["id"] for x in _ok(v.get(url))}
-        assert l1 not in seen and {l2, l3} <= seen
-        assert v.post(f"{url}/{l2}/delete").status_code == 403
-        assert (
-            v.post(url, {"title": "x", "url": f"{g}/d/1", "endpoint_id": ep2["id"]}).status_code
-            == 403
-        )
-
-        assert b.post(f"{url}/{l1}/delete").status_code == 204
-        assert b.post(f"{url}/{l1}/delete").status_code == 404
-    with Session(engine) as db:
-        actions = set(
-            db.scalars(select(AuditEvent.action).where(AuditEvent.target == f"grafana_link:{l1}"))
-        )
-    assert actions == {"monitoring.grafana.add", "monitoring.grafana.remove"}
+        # Grafana was removed (D-148): its routes are gone.
+        assert b.get("/api/monitoring/grafana-links").status_code == 404
 
 
 def test_metrics_endpoint(engine: Any) -> None:  # noqa: F811
@@ -362,8 +288,8 @@ def test_real_prometheus() -> None:
 
 
 def test_units() -> None:
-    s = Settings(prometheus_url="http://p:9090/", grafana_url="https://g.example.com/g/")
-    assert s.prometheus_url == "http://p:9090" and s.grafana_url == "https://g.example.com/g"
+    s = Settings(prometheus_url="http://p:9090/")
+    assert s.prometheus_url == "http://p:9090"
     for bad in ("ftp://p", "http://u:p@p", "http://p/?x=1", "p:9090"):
         with pytest.raises(ValueError):
             Settings(prometheus_url=bad)
@@ -384,7 +310,3 @@ def test_units() -> None:
         query_for(custom, "container_memory_bytes", Mapping("h1", "c1"))
         == 'sum(container_memory_working_set_bytes{instance="h1",container="c1"})'
     )
-    assert grafana_url_ok("https://g.example.com", "https://g.example.com/d/1")
-    assert grafana_url_ok("https://g.example.com/g", "https://G.example.com/g/d/1?var=x")
-    assert not grafana_url_ok("https://g.example.com/g", "https://g.example.com.evil.io/g/d/1")
-    assert not grafana_url_ok("https://g.example.com/g", "//g.example.com/g/d/1")

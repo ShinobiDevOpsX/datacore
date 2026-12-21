@@ -5,7 +5,7 @@ only through an approved organization-wide request.
 
 Integration addresses and credentials stay in configuration (never editable here). Secret
 values are never returned: only whether each is set. The workers' side (secret provider,
-allowed networks, Prometheus, Grafana) is read from a worker, because those settings live
+allowed networks, Prometheus) is read from a worker, because those settings live
 there, and its tests run there."""
 
 import logging
@@ -39,7 +39,7 @@ DESCRIBE_WAIT = 5.0
 TEST_WAIT = 20.0
 TESTS_PER_WINDOW = 10
 TEST_WINDOW_SECONDS = 60
-Integration = Literal["secrets", "smtp", "prometheus", "grafana"]
+Integration = Literal["secrets", "smtp", "prometheus"]
 
 
 class Policy(BaseModel):
@@ -219,7 +219,6 @@ def describe_api(s: Settings) -> dict[str, Any]:
         "metrics_enabled": s.metrics_enabled,
         "metrics_token_set": s.metrics_token is not None,
         "prometheus_url": s.prometheus_url,
-        "grafana_url": s.grafana_url,
         # SSO is deferred (2d, D-022); shown so the page lists every integration.
         "entra_sso": "not_built",
     }

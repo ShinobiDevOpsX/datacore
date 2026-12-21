@@ -6,7 +6,7 @@ import { Button, ErrorText, Input } from '@/components/ui/form'
 import { errorText } from '@/features/employees/errors'
 import { apiGet, apiPost, apiRequest } from '@/services/api'
 
-type Integration = 'secrets' | 'smtp' | 'prometheus' | 'grafana'
+type Integration = 'secrets' | 'smtp' | 'prometheus'
 
 interface Policy {
   key: string
@@ -44,7 +44,6 @@ interface SettingsInfo {
     metrics_enabled: boolean
     metrics_token_set: boolean
     prometheus_url: string | null
-    grafana_url: string | null
     entra_sso: 'not_built'
   }
   worker: {
@@ -58,7 +57,6 @@ interface SettingsInfo {
     health_interval_seconds: number
     prometheus_url: string | null
     prometheus_auth: 'none' | 'basic' | 'bearer'
-    grafana_url: string | null
   } | null
   worker_error: string | null
   policies: Policy[]
@@ -162,7 +160,6 @@ export function SettingsPage() {
   const s = q.data
   const w = s.worker
   const prometheusUrl = w?.prometheus_url ?? s.api.prometheus_url
-  const grafanaUrl = w?.grafana_url ?? s.api.grafana_url
   const groups = [...new Set(s.policies.map((p) => p.group))]
   const providerLabel = { none: 'None', dev_file: 'Development secrets file', infisical: 'Infisical' }
 
@@ -253,14 +250,6 @@ export function SettingsPage() {
             ]}
             where="DATACORE_PROMETHEUS_*"
             test={<TestButton integration="prometheus" />}
-          />
-          <IntegrationCard
-            title="Grafana"
-            configured={Boolean(grafanaUrl)}
-            description="Dashboard links must start with this address."
-            rows={[['Address', grafanaUrl ?? 'not set']]}
-            where="DATACORE_GRAFANA_URL"
-            test={<TestButton integration="grafana" />}
           />
           <IntegrationCard
             title="DataCore metrics"

@@ -975,3 +975,31 @@ All findings from the 2026-12-18 audit are now closed (KI-147 mitigated; its ful
 | Browser, throwaway stack (`dc20-demo`) with throwaway Redis 7 (ACL file) and PostgreSQL 17 | Redis: New password with disconnect closed the held connection (1 → 0); without it, kept open. Save to ACL file replaced the old password in the file; old password fails after ACL LOAD. PostgreSQL: Disable login with end sessions, login off and the held session ended (1 → 0). Reaper: an hour-old "running" query marked failed, a 2-minute-old one left alone. Audit rows complete, no passwords |
 
 Phase 20 accepted (D-146).
+
+## Fix-ups after Phase 20 (2026-12-18, D-147)
+
+- [x] Kafka ↔ Redpanda engine switch on clusters (Environments page: Switch to Redpanda / Kafka); other engines stay fixed.
+- [x] Kafka Cluster tab warns when the brokers are Redpanda; the Users tab explains the fix instead of the raw KIP-554 error.
+- [x] DataCore User-Agent on Prometheus and Infisical requests (Cloudflare refused Python's default name; found on Grafana, since removed).
+
+### Test results
+| Check | Result |
+|---|---|
+| `test_environments.py::test_kafka_redpanda_engine_switch` | switch both ways; admin port dropped on Kafka, login and superusers kept; PostgreSQL and other engines refused; audited before/after |
+| `test_kafka_users.py::test_user_api_missing_points_to_redpanda_switch` | Redpanda cluster ID points to the switch; others name KIP-554 |
+| Backend suite (`test.sh --backend-only`) | 368 passed; ruff, mypy, alembic check clean |
+| Unit, ruff, mypy; frontend lint, build | 172 passed; clean; 0 warnings |
+| Dev stack against Staging | Cluster tab warning and Users message shown on staging-kafka (Redpanda). Grafana test: "Grafana is reachable (version 13.2.1)" after the User-Agent fix (HTTP 403 before); Staging Grafana link shown on Monitoring, other hosts refused |
+
+## Grafana removed (2026-12-21, D-148)
+
+- [x] Owner's decision: Grafana is no longer part of DataCore. Removed dashboard links (API, Monitoring UI), the Settings card and test, `DATACORE_GRAFANA_URL` (compose, examples) and the uncommitted 21a picker and 21b embedding work.
+- [x] Migration 0032 drops `grafana_link`; past link changes stay in the audit trail.
+- [x] Monitoring keeps DataCore's own figures and the Prometheus integration.
+
+### Test results
+| Check | Result |
+|---|---|
+| Unit, ruff, mypy; frontend lint, build | 172 passed; clean; 0 warnings |
+| Backend suite | 367 passed; ruff, mypy, alembic check clean (migration 0032) |
+

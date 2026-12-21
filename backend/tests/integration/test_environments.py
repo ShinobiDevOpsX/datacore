@@ -272,3 +272,50 @@ def test_archive_and_restore(engine: Any) -> None:  # noqa: F811
 
         _ok(b.post(f"/api/environments/{env['id']}/status", {"status": "active"}))
         assert _ok(b.patch(f"/api/endpoints/{ep['id']}", {"port": 6543}))
+
+
+def test_kafka_redpanda_engine_switch(engine: Any) -> None:  # noqa: F811
+    """A cluster registered as the wrong one of Kafka / Redpanda can switch; others can't."""
+    _, email = make(engine, "admin")
+    with Browser() as b:
+        signed_in(b, email)
+        env = _env(b)
+        rp = _cluster(b, env["id"], "redpanda")
+        ep = _endpoint(b, rp["id"], port=9092, admin_port=9644, superusers=["admin"])
+
+        def switch(cluster_id: str, to: str, code: int = 200) -> Any:
+            r = b.patch(f"/api/clusters/{cluster_id}", {"engine": to})
+            assert r.status_code == code, r.text
+            return r.json()
+
+        detail = switch(rp["id"], "kafka")
+        c = next(x for x in detail["clusters"] if x["id"] == rp["id"])
+        e = next(x for x in c["endpoints"] if x["id"] == ep["id"])
+        assert c["engine"] == "kafka"
+        assert e["admin_port"] is None and e["superusers"] == ["admin"]  # Redpanda-only field
+        assert e["host"] == ep["host"] and e["username"] == ep["username"]  # login kept
+
+        detail = switch(rp["id"], "redpanda")
+        assert next(x for x in detail["clusters"] if x["id"] == rp["id"])["engine"] == "redpanda"
+        _ok(b.patch(f"/api/endpoints/{ep['id']}", {"admin_port": 9644}))
+
+        pg = _cluster(b, env["id"])
+        r = b.patch(f"/api/clusters/{pg['id']}", {"engine": "kafka"})
+        assert r.status_code == 400 and "Kafka and Redpanda" in r.text
+        assert b.patch(f"/api/clusters/{rp['id']}", {"engine": "redis"}).status_code in (400, 422)
+
+    with Session(engine) as s:
+        events = (
+            s.execute(
+                select(AuditEvent)
+                .where(AuditEvent.action == "cluster.update")
+                .where(AuditEvent.target == f"cluster:{rp['id']}")
+                .order_by(AuditEvent.occurred_at)
+            )
+            .scalars()
+            .all()
+        )
+    assert [(e.before["engine"], e.after["engine"]) for e in events] == [
+        ("redpanda", "kafka"),
+        ("kafka", "redpanda"),
+    ]

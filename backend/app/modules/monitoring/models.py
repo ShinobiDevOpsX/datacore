@@ -104,26 +104,3 @@ class MonitoringTarget(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
-
-
-class GrafanaLink(Base):
-    """A Grafana dashboard link on an environment or an endpoint. The address must start
-    with the configured Grafana address (D-093)."""
-
-    __tablename__ = "grafana_link"
-    __table_args__ = (
-        CheckConstraint("(environment_id IS NULL) <> (endpoint_id IS NULL)", name="one_target"),
-    )
-
-    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True)
-    environment_id: Mapped[UUID | None] = mapped_column(
-        PGUUID(as_uuid=True), ForeignKey("environment.id", ondelete="CASCADE"), index=True
-    )
-    endpoint_id: Mapped[UUID | None] = mapped_column(
-        PGUUID(as_uuid=True), ForeignKey("endpoint.id", ondelete="CASCADE"), index=True
-    )
-    title: Mapped[str] = mapped_column(String(100), nullable=False)
-    url: Mapped[str] = mapped_column(String(1000), nullable=False)
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, server_default=func.now()
-    )

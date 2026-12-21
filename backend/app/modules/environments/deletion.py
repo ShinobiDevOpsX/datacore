@@ -2,7 +2,7 @@
 
 What goes: its clusters and endpoints and every record that points at them (transfers in
 either direction, SQL history, migration stages and their runs, retention policies and
-runs, monitoring data, Grafana links), its approval policies, and access grants scoped to
+runs, monitoring data), its approval policies, and access grants scoped to
 the environment or anything inside it. What stays: the audit log (append-only, the record
 of what happened, including this deletion) and approval requests, which keep their
 history with the environment link cleared.

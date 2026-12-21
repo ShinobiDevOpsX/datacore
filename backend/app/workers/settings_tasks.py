@@ -1,6 +1,6 @@
 """Settings page (Phase 16a, D-115), interactive queue, `settings.read` organization-wide.
 
-The secret provider, the allowed endpoint networks and the routes to Prometheus and Grafana
+The secret provider, the allowed endpoint networks and the route to Prometheus
 belong to the workers (D-043, D-093), so the API asks a worker what *it* is configured with
 and has it run the integration tests.
 
@@ -8,13 +8,11 @@ and has it run the integration tests.
   returned, only whether each is set.
 - `datacore.settings.test`: one integration test. Infisical: sign in only (no secret is
   read). Development secrets file: readable JSON, number of entries. Prometheus: one
-  constant query. Grafana: its unauthenticated health endpoint."""
+  constant query."""
 
 from __future__ import annotations
 
 import json
-import urllib.error
-import urllib.request
 from typing import Any, Literal
 
 from app.modules.access.authz import ScopePath
@@ -22,12 +20,9 @@ from app.workers.base import JobPayload
 from app.workers.celery_app import celery_app
 from app.workers.sql_tasks import _Replying
 
-GRAFANA_TIMEOUT = 5.0
-GRAFANA_MAX_BYTES = 65_536
-
 
 class CheckPayload(JobPayload):
-    integration: Literal["secrets", "prometheus", "grafana"]
+    integration: Literal["secrets", "prometheus"]
 
 
 class _OrgReplying(_Replying):
@@ -55,7 +50,6 @@ def describe_worker(settings: Any) -> dict[str, Any]:
         "health_interval_seconds": settings.health_interval_seconds,
         "prometheus_url": settings.prometheus_url,
         "prometheus_auth": prom_auth,
-        "grafana_url": settings.grafana_url,
     }
 
 
@@ -122,29 +116,6 @@ def _test_prometheus(settings: Any) -> tuple[bool, str]:
     return True, f"Prometheus answered: {int(targets)} scrape targets."
 
 
-def _test_grafana(settings: Any) -> tuple[bool, str]:
-    if not settings.grafana_url:
-        return False, "Grafana isn't set up (DATACORE_GRAFANA_URL)."
-    url = settings.grafana_url.rstrip("/") + "/api/health"
-    req = urllib.request.Request(url, headers={"Accept": "application/json"})  # noqa: S310
-    try:
-        with urllib.request.urlopen(req, timeout=GRAFANA_TIMEOUT) as resp:  # noqa: S310
-            raw = resp.read(GRAFANA_MAX_BYTES)
-    except urllib.error.HTTPError as exc:
-        return False, f"Grafana answered HTTP {exc.code}."
-    except (urllib.error.URLError, OSError, ValueError):
-        return False, "Grafana couldn't be reached from the workers."
-    try:
-        body = json.loads(raw)
-    except ValueError:
-        return False, "Grafana's health check didn't return JSON."
-    version = body.get("version") if isinstance(body, dict) else None
-    if isinstance(body, dict) and body.get("database") not in (None, "ok"):
-        return False, "Grafana is up, but reports its database isn't OK."
-    suffix = f" (version {version})" if isinstance(version, str) and len(version) < 40 else ""
-    return True, f"Grafana is reachable{suffix}."
-
-
 class CheckTask(_OrgReplying):
     name = "datacore.settings.test"
     payload_model = CheckPayload
@@ -157,7 +128,6 @@ class CheckTask(_OrgReplying):
         runner = {
             "secrets": _test_secrets,
             "prometheus": _test_prometheus,
-            "grafana": _test_grafana,
         }[payload.integration]
         passed, message = runner(settings)
         return {"passed": passed, "message": message}

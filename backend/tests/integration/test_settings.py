@@ -56,32 +56,9 @@ class Prometheus:
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
 
-class Grafana:
-    def __init__(self) -> None:
-        class Handler(BaseHTTPRequestHandler):
-            def log_message(self, *_: Any) -> None:
-                pass
-
-            def do_GET(self) -> None:
-                if self.path != "/g/api/health":
-                    self.send_response(404)
-                    self.end_headers()
-                    return
-                body = json.dumps({"database": "ok", "version": "12.1.0"}).encode()
-                self.send_response(200)
-                self.send_header("Content-Type", "application/json")
-                self.end_headers()
-                self.wfile.write(body)
-
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        self.url = f"http://127.0.0.1:{self.server.server_port}/g"
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
-
-
 @pytest.fixture
 def stack(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[dict[str, Any]]:
     prom = Prometheus("Basic " + base64.b64encode(b"datacore:tok-123").decode())
-    graf = Grafana()
     f = tmp_path / "dev-secrets.json"
     f.write_text(json.dumps({"datacore/dev/prom/TOKEN": "tok-123", "x/y/z/K": DEV_SECRET}))
     overrides: dict[str, Any] = {
@@ -91,7 +68,6 @@ def stack(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[dict[str,
         "prometheus_url": prom.url,
         "prometheus_username": "datacore",
         "prometheus_secret_ref": json.dumps(PROM_REF),
-        "grafana_url": graf.url,
         "smtp_host": "mail.invalid",
         "smtp_username": "mailer",
         "smtp_password": SecretStr(SMTP_SECRET),
@@ -108,7 +84,6 @@ def stack(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[dict[str,
     monkeypatch.setattr(rpc, "dispatch", dispatch)
     yield overrides
     prom.server.shutdown()
-    graf.server.shutdown()
     secrets._provider = None
 
 
@@ -141,7 +116,7 @@ def test_settings_page_shows_status_without_secrets(
         # A viewer (no settings.read) is refused, and so is a signed-out request.
         signed_in(v, viewer)
         assert v.get("/api/settings").status_code == 403
-        assert v.post("/api/settings/test/grafana").status_code == 403
+        assert v.post("/api/settings/test/prometheus").status_code == 403
     with Browser(**stack) as anon:
         assert anon.get("/api/settings").status_code == 401
 
@@ -163,14 +138,14 @@ def test_integration_tests_run_in_the_worker_and_are_audited(
         signed_in(b, admin)
         out = {
             name: _ok(b.post(f"/api/settings/test/{name}"))
-            for name in ("secrets", "prometheus", "grafana", "smtp")
+            for name in ("secrets", "prometheus", "smtp")
         }
         assert out["secrets"]["passed"] and "2 entries" in out["secrets"]["message"]
         assert out["prometheus"]["passed"] and "3 scrape targets" in out["prometheus"]["message"]
-        assert out["grafana"]["passed"] and "12.1.0" in out["grafana"]["message"]
         assert out["smtp"]["passed"] and sent == [admin]  # only to the admin's own address
         assert DEV_SECRET not in json.dumps(out)
         assert b.post("/api/settings/test/ldap").status_code == 422
+        assert b.post("/api/settings/test/grafana").status_code == 422  # removed (D-148)
 
     with Session(engine) as s:
         rows = s.execute(
@@ -180,7 +155,6 @@ def test_integration_tests_run_in_the_worker_and_are_audited(
             )
         ).all()
     assert sorted(t for t, _ in rows) == [
-        "integration:grafana",
         "integration:prometheus",
         "integration:secrets",
         "integration:smtp",
@@ -195,7 +169,6 @@ def test_failed_tests_report_why(
     _, admin = make(engine, "admin")
     broken = {
         **stack,
-        "grafana_url": None,
         "smtp_host": None,
         "dev_secrets_file": "/nonexistent/dev-secrets.json",
     }
@@ -203,8 +176,6 @@ def test_failed_tests_report_why(
     monkeypatch.setattr(config, "get_settings", lambda: worker_settings)
     with Browser(**broken) as b:
         signed_in(b, admin)
-        g = _ok(b.post("/api/settings/test/grafana"))
-        assert not g["passed"] and "isn't set up" in g["message"]
         m = _ok(b.post("/api/settings/test/smtp"))
         assert not m["passed"] and "No mail server" in m["message"]
         sec = _ok(b.post("/api/settings/test/secrets"))

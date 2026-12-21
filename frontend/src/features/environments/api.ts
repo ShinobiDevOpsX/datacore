@@ -56,6 +56,12 @@ export const useCreateCluster = (envId: string) =>
     apiPost<EnvironmentDetail>(`/environments/${envId}/clusters`, v),
   )
 
+/** Kafka and Redpanda clusters can switch engine (same protocol); others can't. */
+export const useSwitchEngine = () =>
+  useEnvMutation(({ clusterId, engine }: { clusterId: string; engine: 'kafka' | 'redpanda' }) =>
+    apiRequest<EnvironmentDetail>('PATCH', `/clusters/${clusterId}`, { engine }),
+  )
+
 export const useSaveEndpoint = () =>
   useEnvMutation(({ clusterId, endpointId, input }: { clusterId: string; endpointId?: string; input: EndpointInput }) =>
     endpointId

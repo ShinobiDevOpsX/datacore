@@ -5,8 +5,8 @@ import { Badge } from '@/components/ui/badge'
 import { Card, CardTitle } from '@/components/ui/card'
 import { Button, ErrorText } from '@/components/ui/form'
 import { errorText } from '@/features/employees/errors'
-import { ENGINE, type Engine, type Watched, useFigures, useGrafanaLinks, useMonitoringConfig, useWatched, when } from '@/features/monitoring/api'
-import { AddGrafanaLink, GrafanaList, ServerPanel } from '@/features/monitoring/Server'
+import { ENGINE, type Engine, type Watched, useFigures, useWatched, when } from '@/features/monitoring/api'
+import { ServerPanel } from '@/features/monitoring/Server'
 import { formatBytes } from '@/features/postgres/api'
 
 const TrendChart = lazy(() => import('@/features/monitoring/TrendChart'))
@@ -191,9 +191,6 @@ function Row({ w }: { w: Watched }) {
 
 export function EndpointsTab() {
   const watched = useWatched()
-  const config = useMonitoringConfig()
-  const grafana = useGrafanaLinks()
-  const cfg = config.data
   const [env, setEnv] = useState('')
   const [engine, setEngine] = useState('')
   const [problems, setProblems] = useState(false)
@@ -258,8 +255,6 @@ export function EndpointsTab() {
             {list[0]?.environment}
             {list[0]?.is_production && <span className="ml-2 align-middle text-xs font-normal text-warning">production</span>}
           </CardTitle>
-          <GrafanaList links={(grafana.data ?? []).filter((l) => l.environment_id === envId)} canManage={Boolean(cfg?.can_manage)} />
-          {cfg?.can_manage && cfg.grafana_url && <AddGrafanaLink target={{ environment_id: envId }} base={cfg.grafana_url} />}
           <ul>
             {list.map((w) => (
               <Row key={w.id} w={w} />

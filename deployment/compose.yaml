@@ -26,9 +26,8 @@ x-backend-env: &backend-env
   DATACORE_SMTP_PORT: "1025"
   DATACORE_SMTP_STARTTLS: "false"
   # Monitoring (D-093): empty means not configured. Only workers reach Prometheus; see
-  # compose.monitoring.yaml. Grafana links must start with DATACORE_GRAFANA_URL.
+  # compose.monitoring.yaml.
   DATACORE_PROMETHEUS_URL: ${DATACORE_PROMETHEUS_URL:-}
-  DATACORE_GRAFANA_URL: ${DATACORE_GRAFANA_URL:-}
 
 services:
   postgres:
