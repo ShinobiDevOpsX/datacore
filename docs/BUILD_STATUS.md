@@ -1,6 +1,6 @@
 # DataCore — Build Status
 
-_Last updated: 2026-12-18_
+_Last updated: 2026-12-21_
 
 Phases come from [SPEC.md §11](SPEC.md#11-development-roadmap). Security rules in [SEC.md](SEC.md) are mandatory in every phase. A phase needs tests, documentation, the SEC.md §12 checklist and owner acceptance before the next one starts.
 
@@ -53,6 +53,7 @@ Phases come from [SPEC.md §11](SPEC.md#11-development-roadmap). Security rules 
 | 19a | Redis simple users: Users tab, three access levels, key and channel patterns, typed delete (D-141) | ✅ Complete: owner accepted 2026-12-18 (D-142) |
 | 19b | Kafka / Redpanda users: SCRAM logins, access presets, Admin-set superusers list (D-143) | ✅ Complete: owner accepted 2026-12-18 (D-144) |
 | 20 | Fix-up batch: Redis Save to ACL file, new password and disconnect, end PostgreSQL sessions on Disable login, SQL stuck-query reaper (D-145) | ✅ Complete: owner accepted 2026-12-18 (D-146) |
+| 21 | New Overview: environment filter, embedded Grafana panels per engine and for containers, container load (alert only), Background jobs and Services cards; Monitoring page removed (D-149) | ✅ Complete: owner accepted 2026-12-21 (D-150) |
 
 ## Phase 0 completion checklist
 - [x] Repository inspected (it was empty apart from the project brief)
@@ -1002,4 +1003,22 @@ Phase 20 accepted (D-146).
 |---|---|
 | Unit, ruff, mypy; frontend lint, build | 172 passed; clean; 0 warnings |
 | Backend suite | 367 passed; ruff, mypy, alembic check clean (migration 0032) |
+
+## Phase 21: New Overview with Grafana panels (2026-12-21, D-149)
+
+- [x] Monitoring page and sidebar item removed; `/monitoring` redirects to the Overview. Health checks and figure collection keep running.
+- [x] Overview works on one environment at a time (choice kept in the browser), with a time range and a refresh button.
+- [x] Summary tiles: endpoints healthy, containers watched, under heavy load, failed or stuck jobs.
+- [x] Grafana panels per environment in sections PostgreSQL, ClickHouse, Redis, Kafka / Redpanda and Containers. Admins (`monitoring.manage` on the environment) paste a panel link; only uid, slug, panel id, org and `var-*` values are stored and the browser rebuilds the address from `DATACORE_GRAFANA_URL`. Viewing needs `monitoring.read` on the environment; others get 404. Adding and removing are audited.
+- [x] CSP `frame-src` rendered at container start from the Grafana origin (`'none'` when unset); invalid values stop the container. Frames are sandboxed and send no referrer.
+- [x] Container performance from Prometheus (current CPU and memory per linked endpoint); heavy load (server CPU ≥ 85 % or memory ≥ 90 %) is shown only, nothing is restarted. Prometheus host/container linking moved here.
+- [x] Endpoint list with the key figures, Needs attention and Recent activity, filtered to the environment; compact Background jobs and Services cards (the full service editor opens from the card).
+- [ ] Owner, on the Grafana server: `allow_embedding = true`; viewers signed in to Grafana in the same browser (or anonymous read-only access). DataCore on another site than Grafana also needs Grafana's `cookie_samesite = none`.
+- [ ] Owner: set `DATACORE_GRAFANA_URL` in `deployment/.env` and restart the stack.
+
+### Test results
+| Check | Result |
+|---|---|
+| Unit, ruff, mypy; frontend lint, build | 191 passed; clean; 0 warnings |
+| Full suite (test.sh --no-scan) | 388 backend passed; frontend build and lint; stack E2E incl. frame-src header check; production smoke test passed |
 

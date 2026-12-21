@@ -44,6 +44,7 @@ interface SettingsInfo {
     metrics_enabled: boolean
     metrics_token_set: boolean
     prometheus_url: string | null
+    grafana_url: string | null
     entra_sso: 'not_built'
   }
   worker: {
@@ -243,13 +244,20 @@ export function SettingsPage() {
           <IntegrationCard
             title="Prometheus"
             configured={Boolean(prometheusUrl)}
-            description="Host and container figures on the Monitoring page."
+            description="Container CPU and memory on the Overview."
             rows={[
               ['Address', prometheusUrl ?? 'not set'],
               ...(w ? ([['Login', w.prometheus_auth === 'none' ? 'none' : w.prometheus_auth]] as [string, string][]) : []),
             ]}
             where="DATACORE_PROMETHEUS_*"
             test={<TestButton integration="prometheus" />}
+          />
+          <IntegrationCard
+            title="Grafana"
+            configured={Boolean(s.api.grafana_url)}
+            description="Panels on the Overview, loaded by each browser with its own Grafana sign-in. Grafana must allow embedding."
+            rows={[['Address', s.api.grafana_url ?? 'not set']]}
+            where="DATACORE_GRAFANA_URL (API and web proxy)"
           />
           <IntegrationCard
             title="DataCore metrics"

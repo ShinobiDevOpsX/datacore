@@ -18,7 +18,12 @@ import {
   useWatched,
   ENGINE,
 } from '@/features/monitoring/api'
-import { HealthBadge } from '@/features/monitoring/Endpoints'
+import { Badge } from '@/components/ui/badge'
+
+function HealthBadge({ health }: { health: string }) {
+  const variant = health === 'healthy' ? 'ok' : health === 'unhealthy' ? 'fail' : 'muted'
+  return <Badge variant={variant}>{health}</Badge>
+}
 
 const select = 'w-full rounded-md border border-border bg-card px-3 py-2 text-sm'
 const KINDS: Record<LinkKind, { label: string; engines: Engine[]; placeholder?: string }> = {
@@ -217,6 +222,46 @@ function ServiceCard({ s }: { s: Service }) {
       {remove.isError && <ErrorText>{errorText(remove.error)}</ErrorText>}
       {s.hidden_links ? <p className="text-xs text-muted-foreground">{s.hidden_links} more on endpoints you can&apos;t monitor.</p> : null}
       {s.can_manage && <AddLink s={s} />}
+    </Card>
+  )
+}
+
+/** Overview card (Phase 21): services that use the environment's databases; expands to the full list. */
+export function ServicesCard({ environmentId }: { environmentId: string }) {
+  const services = useServices()
+  const [open, setOpen] = useState(false)
+  const d = services.data
+  const here = (d?.services ?? [])
+    .map((s) => ({ s, links: s.links.filter((l) => l.environment_id === environmentId) }))
+    .filter((x) => x.links.length > 0)
+  return (
+    <Card className="space-y-2 p-4">
+      <div className="flex items-center justify-between gap-2">
+        <CardTitle>Services</CardTitle>
+        <Button variant="secondary" className="px-2 py-1 text-xs" onClick={() => setOpen(!open)}>
+          {open ? 'Hide all services' : d?.can_create ? 'All services and editing' : 'All services'}
+        </Button>
+      </div>
+      {services.isError && <ErrorText>{errorText(services.error)}</ErrorText>}
+      {d && here.length === 0 && <p className="text-sm text-muted-foreground">No services recorded on this environment&apos;s databases.</p>}
+      <ul>
+        {here.map(({ s, links }) => (
+          <li key={s.id} className="flex flex-wrap items-center justify-between gap-2 border-t border-border py-1.5 text-sm first:border-t-0">
+            <span className="min-w-0 truncate">
+              <span className="font-medium">{s.name}</span>
+              {s.team && <span className="text-xs text-muted-foreground"> · {s.team}</span>}
+            </span>
+            <span className="text-xs text-muted-foreground">
+              {links.map((l) => l.endpoint.split(' / ').slice(-1)[0]).join(', ')}
+            </span>
+          </li>
+        ))}
+      </ul>
+      {open && (
+        <div className="border-t border-border pt-3">
+          <ServicesTab />
+        </div>
+      )}
     </Card>
   )
 }

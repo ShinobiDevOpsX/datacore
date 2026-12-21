@@ -14,7 +14,8 @@ FROM nginxinc/nginx-unprivileged:1.29-alpine@sha256:0c79d56aee561a1d81c63f00eee5
 USER root
 RUN apk upgrade --no-cache
 COPY nginx.conf /etc/nginx/conf.d/default.conf
-COPY security-headers.conf /etc/nginx/security-headers.conf
+COPY security-headers.conf.template /etc/nginx/security-headers.conf.template
+COPY --chmod=0755 docker-entrypoint.d/15-datacore-headers.sh /docker-entrypoint.d/15-datacore-headers.sh
 COPY --from=build /src/dist /usr/share/nginx/html
 USER 101
 EXPOSE 8080

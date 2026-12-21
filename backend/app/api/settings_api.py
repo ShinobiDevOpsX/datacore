@@ -219,6 +219,7 @@ def describe_api(s: Settings) -> dict[str, Any]:
         "metrics_enabled": s.metrics_enabled,
         "metrics_token_set": s.metrics_token is not None,
         "prometheus_url": s.prometheus_url,
+        "grafana_url": s.grafana_url,
         # SSO is deferred (2d, D-022); shown so the page lists every integration.
         "entra_sso": "not_built",
     }

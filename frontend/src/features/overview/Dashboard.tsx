@@ -1,6 +1,7 @@
-// Overview dashboard (Phase 18b, D-131). It has no API of its own: it combines the
-// monitoring, environments, jobs, approvals and audit lists, each filtered by the server
-// for this person. A card whose source refuses (403) is left out, not shown empty.
+// Overview dashboard (Phase 18b, D-131; per environment since Phase 21, D-149). It has no
+// API of its own: it combines the monitoring, environments, jobs, approvals and audit lists,
+// each filtered by the server for this person. A card whose source refuses (403) is left
+// out, not shown empty.
 import { useQuery } from '@tanstack/react-query'
 import { AlertTriangle, ArrowRight, CheckCircle2, Clock, Lock, UserCheck, XCircle } from 'lucide-react'
 import type { ReactNode } from 'react'
@@ -11,6 +12,7 @@ import type { ApprovalRow, AuditRow } from '@/features/audit/api'
 import { useApprovals } from '@/features/audit/api'
 import { useEnvironments } from '@/features/environments/api'
 import { ENGINE, type Engine, useJobs, useWatched, type Watched } from '@/features/monitoring/api'
+import { formatBytes } from '@/features/postgres/api'
 import { cn } from '@/lib/utils'
 import { ApiError, apiGet } from '@/services/api'
 
@@ -25,6 +27,33 @@ function targetLabel(target: string | null, names: Map<string, string>): string 
   const m = target.match(/^endpoint:([0-9a-f-]{36})$/)
   if (m) return names.get(m[1] ?? '') ?? null
   return /[0-9a-f]{8}-[0-9a-f]{4}-/.test(target) ? null : target
+}
+
+const count = (v: number) => Math.round(v).toLocaleString()
+
+/** The key figures from the last scheduled health check, in one line. */
+function summary(w: Watched): string | null {
+  const f = w.figures
+  if (!f) return w.figures_error ? 'figures unavailable' : null
+  const n = (k: string) => (typeof f[k] === 'number' ? (f[k] as number) : null)
+  switch (w.engine) {
+    case 'postgresql': {
+      const parts = [`${n('active') ?? '?'} active of ${n('sessions') ?? '?'} sessions (max ${n('max_connections') ?? '?'})`]
+      if (n('long_running')) parts.push(`${n('long_running')} over 5 min`)
+      if (n('waiting_on_locks')) parts.push(`${n('waiting_on_locks')} waiting on locks`)
+      return parts.join(' · ')
+    }
+    case 'clickhouse': {
+      const total = n('memory_total_bytes')
+      return `${n('running_queries') ?? '?'} running · memory ${formatBytes(n('memory_bytes'))}${total ? ` of ${formatBytes(total)}` : ''}`
+    }
+    case 'redis': {
+      const max = n('maxmemory_bytes')
+      return `memory ${formatBytes(n('memory_bytes'))}${max ? ` of ${formatBytes(max)}` : ''} · ${n('clients') ?? '?'} clients`
+    }
+    default:
+      return `lag ${count(n('total_lag') ?? 0)} · ${n('groups_lagging') ?? 0} of ${n('groups') ?? 0} groups lagging`
+  }
 }
 
 const refused = (e: unknown) => e instanceof ApiError && e.status === 403
@@ -134,9 +163,12 @@ function EnvironmentCard({
         <ul className="mt-3 space-y-1.5">
           {endpoints.map((e) => (
             <li key={e.id} className="flex items-center gap-3 text-sm">
-              <Link to={e.page} className="min-w-0 flex-1 truncate hover:underline" title={`${e.cluster} / ${e.name}`}>
-                {e.cluster} <span className="text-muted-foreground">/ {e.name}</span>
-              </Link>
+              <span className="min-w-0 flex-1">
+                <Link to={e.page} className="block truncate hover:underline" title={`${e.cluster} / ${e.name}`}>
+                  {e.cluster} <span className="text-muted-foreground">/ {e.name}</span>
+                </Link>
+                {summary(e) && <span className="block truncate text-xs text-muted-foreground">{summary(e)}</span>}
+              </span>
               <span className="hidden text-xs text-muted-foreground sm:inline">
                 {ENGINE[e.engine as Engine] ?? e.engine}
                 {shortVersion(e.version)}
@@ -206,72 +238,48 @@ function ListRow({ icon, children, when, to }: { icon?: ReactNode; children: Rea
   )
 }
 
-export function Dashboard() {
+/** Summary tiles for one environment (Phase 21). */
+export function SummaryTiles({ environmentId, heavy, prometheus }: { environmentId: string; heavy: number; prometheus: boolean }) {
+  const watched = useWatched()
+  const jobs = useJobs()
+  const eps = (watched.data ?? []).filter((e) => e.environment_id === environmentId)
+  const healthy = eps.filter((e) => e.health === 'healthy').length
+  const linked = eps.filter((e) => e.prom_host).length
+  const problems = jobs.data?.problems ?? []
+  return (
+    <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <Figure
+        label="Endpoints healthy"
+        value={watched.isPending ? '…' : healthy}
+        sub={watched.isPending ? undefined : `/ ${eps.length}`}
+        tone={eps.length > 0 && healthy < eps.length ? 'fail' : undefined}
+      />
+      <Figure label="Containers watched" value={watched.isPending ? '…' : linked} sub={prometheus ? `of ${eps.length} endpoints` : 'needs Prometheus'} />
+      <Figure label="Under heavy load" value={prometheus ? heavy : '—'} sub={prometheus ? undefined : 'needs Prometheus'} tone={heavy ? 'fail' : undefined} />
+      <Figure label="Failed or stuck jobs" value={jobs.isPending ? '…' : problems.length} tone={problems.length ? 'fail' : undefined} />
+    </div>
+  )
+}
+
+/** Endpoint health, things needing attention and recent activity for one environment. */
+export function Dashboard({ environmentId }: { environmentId: string }) {
   const watched = useWatched()
   const envs = useEnvironments()
   const jobs = useJobs()
   const approvals = useApprovals('open')
   const activity = useRecentActivity()
 
-  const eps = watched.data ?? []
-  const healthy = eps.filter((e) => e.health === 'healthy').length
+  const all = watched.data ?? []
+  const eps = all.filter((e) => e.environment_id === environmentId)
   const open = approvals.data ?? []
-  const waiting = open.filter((a) => a.can_decide && !a.decided).length
   const problems = jobs.data?.problems ?? []
-  const queued = jobs.data?.queues?.reduce((n, q) => n + (q.waiting ?? 0), 0)
   const attention = attentionItems(eps, problems, open)
-  const active = (envs.data ?? []).filter((e) => e.status === 'active')
-  const names = new Map(eps.map((e) => [e.id, `${e.environment} / ${e.cluster} / ${e.name}`]))
+  const env = (envs.data ?? []).find((e) => e.id === environmentId)
+  const names = new Map(all.map((e) => [e.id, `${e.environment} / ${e.cluster} / ${e.name}`]))
 
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Figure
-          label="Endpoints healthy"
-          value={watched.isPending ? '…' : healthy}
-          sub={watched.isPending ? undefined : `/ ${eps.length}`}
-          tone={eps.length > 0 && healthy < eps.length ? 'fail' : undefined}
-          to="/monitoring"
-        />
-        <Figure
-          label="Open approvals"
-          value={approvals.isPending ? '…' : open.length}
-          sub={waiting ? `${waiting} for you` : undefined}
-          tone={waiting ? 'warn' : undefined}
-          to="/audit"
-        />
-        {queued !== undefined && <Figure label="Jobs waiting in queues" value={queued} to="/monitoring" />}
-        <Figure
-          label="Failed or stuck jobs"
-          value={jobs.isPending ? '…' : problems.length}
-          tone={problems.length ? 'fail' : undefined}
-          to="/monitoring"
-        />
-      </div>
-
-      <section aria-labelledby="ov-envs" className="space-y-2">
-        <h2 id="ov-envs" className="text-sm font-medium text-muted-foreground">
-          Environments
-        </h2>
-        {envs.isPending ? (
-          <p className="text-sm text-muted-foreground">Loading…</p>
-        ) : active.length === 0 ? (
-          <Card className="p-4 text-sm text-muted-foreground">No environments you can see yet.</Card>
-        ) : (
-          <div className="grid gap-3 md:grid-cols-2">
-            {active.map((env) => (
-              <EnvironmentCard
-                key={env.id}
-                id={env.id}
-                name={env.name}
-                production={env.is_production}
-                endpoints={eps.filter((e) => e.environment_id === env.id)}
-              />
-            ))}
-          </div>
-        )}
-      </section>
-
+      {env && <EnvironmentCard id={env.id} name={`Endpoints · ${env.name}`} production={env.is_production} endpoints={eps} />}
       <div className="grid gap-3 lg:grid-cols-2">
         <Card className="p-4">
           <CardTitle>Needs attention</CardTitle>

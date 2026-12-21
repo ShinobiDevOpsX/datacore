@@ -27,11 +27,14 @@ from app.modules.access import service as access
 from app.modules.access.authz import PermissionDenied
 from app.modules.audit.service import AuditInput, arecord_event
 from app.modules.environments import service as envs
-from app.modules.environments.models import Endpoint
+from app.modules.environments.models import Endpoint, Environment
 from app.modules.migrations.models import Migration, MigrationRun, MigrationStage
+from app.modules.monitoring.grafana import PanelLinkError, parse_panel_link
 from app.modules.monitoring.models import (
+    GRAFANA_SLOTS,
     LINK_KINDS,
     EndpointMetric,
+    GrafanaPanel,
     MonitoringTarget,
     Service,
     ServiceLink,
@@ -110,9 +113,12 @@ async def _watched(db: Any, actor: Any) -> tuple[dict[UUID, Watched], set[UUID]]
     return out, manage
 
 
-async def _org_can(db: Any, actor: Any, permission: str) -> bool:
+async def _org_can(db: Any, actor: Any, permission: str, scope: Any = None) -> bool:
     try:
-        await access.check(db, actor, permission)
+        if scope is None:
+            await access.check(db, actor, permission)
+        else:
+            await access.check(db, actor, permission, scope)
     except PermissionDenied:
         return False
     return True
@@ -402,6 +408,7 @@ class LinkOut(BaseModel):
     endpoint_id: UUID
     endpoint: str
     engine: str
+    environment_id: UUID
     environment: str
     is_production: bool
     page: str
@@ -502,6 +509,7 @@ async def list_services(principal: PrincipalDep, db: DbDep) -> ServicesOut:
                 endpoint_id=link.endpoint_id,
                 endpoint=eps[link.endpoint_id].label,
                 engine=eps[link.endpoint_id].engine,
+                environment_id=eps[link.endpoint_id].environment_id,
                 environment=eps[link.endpoint_id].environment,
                 is_production=eps[link.endpoint_id].is_production,
                 page=eps[link.endpoint_id].page,
@@ -657,6 +665,8 @@ PROM_MEASURES = (
 
 class ConfigOut(BaseModel):
     prometheus: bool
+    # The address browsers open Grafana at (not a secret); None when not set up.
+    grafana_url: str | None
     can_manage: bool
 
 
@@ -664,6 +674,7 @@ class ConfigOut(BaseModel):
 async def monitoring_config(principal: PrincipalDep, db: DbDep, settings: SettingsDep) -> ConfigOut:
     return ConfigOut(
         prometheus=settings.prometheus_url is not None,
+        grafana_url=settings.grafana_url,
         can_manage=await _org_can(db, principal.actor, "monitoring.manage"),
     )
 
@@ -788,4 +799,158 @@ async def clear_target(eid: UUID, principal: PrincipalDep, db: DbDep) -> Respons
     return Response(status_code=204)
 
 
+# ---------------------------------------------------------------- Grafana panels (21)
+# Panels are per environment: seeing them needs monitoring.read on the environment, and
+# adding or removing them monitoring.manage there. Nothing here contacts Grafana: the
+# browser loads the panels itself, with its own Grafana sign-in (D-149).
+
+PANELS_PER_ENVIRONMENT = 40
+
+
+class PanelOut(BaseModel):
+    id: UUID
+    slot: str
+    title: str
+    dashboard_uid: str
+    dashboard_slug: str
+    panel_id: int
+    org_id: int | None
+    variables: dict[str, list[str]]
+
+
+class PanelsOut(BaseModel):
+    can_manage: bool
+    panels: list[PanelOut]
+
+
+class PanelIn(BaseModel):
+    environment_id: UUID
+    slot: Literal["postgresql", "clickhouse", "redis", "kafka", "containers"]
+    title: str = Field(min_length=1, max_length=100)
+    url: str = Field(min_length=1, max_length=2000)
+
+    @field_validator("title")
+    @classmethod
+    def _title(cls, v: str) -> str:
+        clean = _text(v)
+        if not clean:
+            raise ValueError("A title is required.")
+        return clean
+
+
+async def _panel_env(db: Any, actor: Any, env_id: UUID) -> tuple[Environment, bool]:
+    """The environment, if the actor may see its panels, and whether it may change them.
+    An environment the actor may not monitor is reported as not found."""
+    env = await db.get(Environment, env_id)
+    scope = envs.env_scope(env_id)
+    if (
+        env is None
+        or env.status == "archived"
+        or not await _org_can(db, actor, "monitoring.read", scope)
+    ):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Environment not found.")
+    return env, await _org_can(db, actor, "monitoring.manage", scope)
+
+
+def _panel_out(p: GrafanaPanel) -> PanelOut:
+    return PanelOut(
+        id=p.id,
+        slot=p.slot,
+        title=p.title,
+        dashboard_uid=p.dashboard_uid,
+        dashboard_slug=p.dashboard_slug,
+        panel_id=p.panel_id,
+        org_id=p.org_id,
+        variables=p.variables or {},
+    )
+
+
+@router.get("/monitoring/grafana/panels", response_model=PanelsOut)
+async def list_panels(environment_id: UUID, principal: PrincipalDep, db: DbDep) -> PanelsOut:
+    _, can_manage = await _panel_env(db, principal.actor, environment_id)
+    rows = (
+        (
+            await db.execute(
+                select(GrafanaPanel)
+                .where(GrafanaPanel.environment_id == environment_id)
+                .order_by(GrafanaPanel.position, GrafanaPanel.created_at)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return PanelsOut(can_manage=can_manage, panels=[_panel_out(p) for p in rows])
+
+
+@router.post("/monitoring/grafana/panels", status_code=201, response_model=PanelOut)
+async def add_panel(
+    body: PanelIn, principal: PrincipalDep, db: DbDep, settings: SettingsDep
+) -> PanelOut:
+    actor = principal.actor
+    env, _ = await _panel_env(db, actor, body.environment_id)
+    await access.check(db, actor, "monitoring.manage", envs.env_scope(env.id))
+    if settings.grafana_url is None:
+        raise refused("Grafana isn't configured for DataCore.")
+    try:
+        link = parse_panel_link(body.url, settings.grafana_url)
+    except PanelLinkError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from None
+    count = await db.scalar(select(func.count()).where(GrafanaPanel.environment_id == env.id))
+    if (count or 0) >= PANELS_PER_ENVIRONMENT:
+        raise refused(f"An environment can have at most {PANELS_PER_ENVIRONMENT} panels.")
+    panel = GrafanaPanel(
+        id=uuid4(),
+        environment_id=env.id,
+        slot=body.slot,
+        title=body.title,
+        dashboard_uid=link.dashboard_uid,
+        dashboard_slug=link.dashboard_slug,
+        panel_id=link.panel_id,
+        org_id=link.org_id,
+        variables=link.variables,
+        position=count or 0,
+        created_by=actor.id,
+    )
+    db.add(panel)
+    await _audit(
+        db,
+        actor,
+        "monitoring.grafana_panel.add",
+        f"environment:{env.id}",
+        panel_id=str(panel.id),
+        slot=body.slot,
+        title=body.title,
+        dashboard_uid=link.dashboard_uid,
+        grafana_panel=link.panel_id,
+    )
+    await db.commit()
+    return _panel_out(panel)
+
+
+@router.post("/monitoring/grafana/panels/{pid}/delete")
+async def remove_panel(pid: UUID, principal: PrincipalDep, db: DbDep) -> Response:
+    actor = principal.actor
+    panel = await db.get(GrafanaPanel, pid, with_for_update=True)
+    if panel is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Panel not found.")
+    try:
+        await _panel_env(db, actor, panel.environment_id)
+    except HTTPException:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Panel not found.") from None
+    await access.check(db, actor, "monitoring.manage", envs.env_scope(panel.environment_id))
+    await db.delete(panel)
+    await _audit(
+        db,
+        actor,
+        "monitoring.grafana_panel.remove",
+        f"environment:{panel.environment_id}",
+        panel_id=str(pid),
+        slot=panel.slot,
+        title=panel.title,
+    )
+    await db.commit()
+    return Response(status_code=204)
+
+
 assert set(_ENGINES_FOR) == set(LINK_KINDS)
+assert set(GRAFANA_SLOTS) == {"postgresql", "clickhouse", "redis", "kafka", "containers"}

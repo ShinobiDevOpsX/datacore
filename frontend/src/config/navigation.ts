@@ -1,5 +1,4 @@
 import {
-  Activity,
   ArrowLeftRight,
   Database,
   FileClock,
@@ -55,7 +54,6 @@ export const NAV_ITEMS: NavItem[] = [
   { path: '/transfers', label: 'Data Transfers', icon: ArrowLeftRight, phase: 9, group: 'operate' },
   { path: '/migrations', label: 'Schema Migrations', icon: GitBranch, phase: 10, group: 'operate' },
   { path: '/retention', label: 'Retention', icon: FileClock, phase: 11, group: 'operate' },
-  { path: '/monitoring', label: 'Monitoring', icon: Activity, phase: 12, group: 'operate' },
   { path: '/audit', label: 'Audit & Approvals', icon: ShieldCheck, phase: 13, group: 'operate' },
   { path: '/settings', label: 'Settings', icon: Settings, phase: 16, permission: 'settings.read', group: 'admin' },
 ]

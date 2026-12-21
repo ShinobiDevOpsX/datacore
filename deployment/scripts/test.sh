@@ -136,7 +136,10 @@ for path in /environments "$asset" /api/health/live; do
     printf '%s' "$h" | grep -qi "^$name:" || { echo "headers: $name missing on $path"; exit 1; }
   done
 done
-echo "security headers: on pages, assets and API responses"
+csp="$(curl -sSI "$WEB/" | tr -d '\r' | grep -i '^Content-Security-Policy:')"
+printf '%s' "$csp" | grep -q "frame-src " || { echo "headers: CSP has no frame-src (D-149)"; exit 1; }
+printf '%s' "$csp" | grep -q "frame-ancestors 'none'" || { echo "headers: CSP lost frame-ancestors"; exit 1; }
+echo "security headers: on pages, assets and API responses; frames limited by frame-src"
 read -r ok_id deny_id < <("${COMPOSE[@]}" exec -T api python - <<'PY2'
 import uuid
 from app.workers.tasks import ping

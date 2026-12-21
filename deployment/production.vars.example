@@ -56,6 +56,8 @@ DATACORE_ENDPOINT_ALLOWED_NETWORKS=[]
 # Monitoring (optional; see compose.prod.monitoring.yaml).
 DATACORE_METRICS_ENABLED=false
 DATACORE_PROMETHEUS_URL=
+# Grafana panels on the Overview (D-149); empty: none. The frontend allows frames from it.
+DATACORE_GRAFANA_URL=
 
 # Backups (14c): age PUBLIC key (age1...; the private key stays offline), the host folder
 # for encrypted dumps (owner 10001, mode 0700) and how many days of local copies to keep.

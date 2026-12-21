@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
-import { createBrowserRouter, RouterProvider } from 'react-router'
+import { createBrowserRouter, Navigate, RouterProvider } from 'react-router'
 import { isDelivered, NAV_ITEMS } from '@/config/navigation'
 import { RequireAuth } from '@/features/auth/RequireAuth'
 import { AppShell } from '@/layouts/AppShell'
@@ -32,7 +32,6 @@ import { SqlWorkspacePage } from '@/pages/SqlWorkspacePage'
 import { TransfersPage } from '@/pages/TransfersPage'
 import { MigrationsPage } from '@/pages/MigrationsPage'
 import { AuditPage } from '@/pages/AuditPage'
-import { MonitoringPage } from '@/pages/MonitoringPage'
 import { RetentionPage } from '@/pages/RetentionPage'
 import { initTheme } from '@/stores/theme'
 import './index.css'
@@ -76,7 +75,8 @@ const router = createBrowserRouter([
           { path: 'transfers', element: <TransfersPage /> },
           { path: 'migrations', element: <MigrationsPage /> },
           { path: 'retention', element: <RetentionPage /> },
-          { path: 'monitoring', element: <MonitoringPage /> },
+          // The Monitoring page was folded into the Overview (Phase 21, D-149).
+          { path: 'monitoring', element: <Navigate to="/" replace /> },
           { path: 'audit', element: <AuditPage /> },
           { path: 'settings', element: <SettingsPage /> },
           ...NAV_ITEMS.filter((i) => !isDelivered(i)).map((item) => ({
