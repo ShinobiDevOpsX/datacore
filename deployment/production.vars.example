@@ -59,8 +59,6 @@ DATACORE_PROMETHEUS_URL=
 # If Prometheus needs a login: the username and an Infisical reference to the password.
 DATACORE_PROMETHEUS_USERNAME=
 DATACORE_PROMETHEUS_SECRET_REF=
-# Grafana panels on the Overview (D-149); empty: none. The frontend allows frames from it.
-DATACORE_GRAFANA_URL=
 
 # Backups (14c): age PUBLIC key (age1...; the private key stays offline), the host folder
 # for encrypted dumps (owner 10001, mode 0700) and how many days of local copies to keep.

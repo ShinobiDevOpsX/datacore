@@ -43,7 +43,6 @@ x-backend-env: &backend-env
   DATACORE_SMTP_USERNAME: ${DATACORE_SMTP_USERNAME:-}
   DATACORE_MAIL_FROM: ${DATACORE_MAIL_FROM:?set in production.vars}
   DATACORE_PROMETHEUS_URL: ${DATACORE_PROMETHEUS_URL:-}
-  DATACORE_GRAFANA_URL: ${DATACORE_GRAFANA_URL:-}
 
 # What each service reads from Infisical (NAME, NAME=TARGET, ?NAME optional). Least privilege:
 # only the API gets the SMTP password and metrics token; only migrate gets the owner login.
@@ -237,8 +236,6 @@ services:
     image: ${DATACORE_IMAGE_PREFIX:-datacore-}frontend:${DATACORE_VERSION:?set in production.vars}
     <<: *hardening
     user: "101:101"
-    # Frames are allowed from this origin only (CSP frame-src, D-149).
-    environment: { DATACORE_GRAFANA_URL: "${DATACORE_GRAFANA_URL:-}" }
     # proxy: from Traefik. edge: to the API. No published port.
     networks: [proxy, edge]
     volumes:

@@ -107,7 +107,7 @@ export function ContainerTable({ endpoints, onHeavy }: { endpoints: Watched[]; o
     return (
       <Card className="p-4 text-sm text-muted-foreground">
         Prometheus isn&apos;t configured for DataCore, so container CPU and memory can&apos;t be shown here. Set{' '}
-        <span className="font-mono">DATACORE_PROMETHEUS_URL</span>, or add container panels from Grafana above.
+        <span className="font-mono">DATACORE_PROMETHEUS_URL</span>.
       </Card>
     )
   if (endpoints.length === 0) return <Card className="p-4 text-sm text-muted-foreground">No endpoints in this environment.</Card>

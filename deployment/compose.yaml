@@ -28,8 +28,6 @@ x-backend-env: &backend-env
   # Monitoring (D-093): empty means not configured. Only workers reach Prometheus; see
   # compose.monitoring.yaml.
   DATACORE_PROMETHEUS_URL: ${DATACORE_PROMETHEUS_URL:-}
-  # Grafana panels on the Overview (D-149): the address browsers open Grafana at.
-  DATACORE_GRAFANA_URL: ${DATACORE_GRAFANA_URL:-}
 
 services:
   postgres:
@@ -237,8 +235,6 @@ services:
     build: { context: ../frontend }
     image: datacore-frontend:dev
     networks: [edge]
-    # Frames are allowed from this origin only (CSP frame-src, D-149).
-    environment: { DATACORE_GRAFANA_URL: "${DATACORE_GRAFANA_URL:-}" }
     ports: ["127.0.0.1:${DATACORE_DEV_WEB_PORT:-8080}:8080"]
     security_opt: ["no-new-privileges:true"]
     cap_drop: ["ALL"]

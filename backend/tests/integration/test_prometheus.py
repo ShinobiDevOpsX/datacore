@@ -138,7 +138,7 @@ def test_prometheus_api(engine: Any, stub: tuple[Stub, dict[str, Any]]) -> None:
         _grant(engine, scoped_id, "viewer", other["id"])
         base = f"/api/monitoring/endpoints/{ep['id']}"
         cfg = _ok(b.get("/api/monitoring/config"))
-        assert cfg == {"prometheus": True, "grafana_url": None, "can_manage": True}
+        assert cfg == {"prometheus": True, "can_manage": True}
 
         res = b.get(f"{base}/prometheus")
         assert res.status_code == 400 and "isn't mapped" in _msg(res)

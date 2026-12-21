@@ -133,8 +133,6 @@ export const useRemoveLink = (id: string) => useServiceMutation((lid: string) =>
 
 export interface MonitoringConfig {
   prometheus: boolean
-  /** The address browsers open Grafana at; null when not set up (D-149). */
-  grafana_url: string | null
   can_manage: boolean
 }
 
@@ -191,64 +189,3 @@ function useMonitoringMutation<T>(fn: (body: T) => Promise<unknown>) {
 export const useSetTarget = (id: string) =>
   useMonitoringMutation((b: { host: string; container: string | null }) => apiPost(`/monitoring/endpoints/${id}/target`, b))
 export const useClearTarget = (id: string) => useMonitoringMutation(() => apiPost(`/monitoring/endpoints/${id}/target/delete`))
-
-
-// ---------------------------------------------------------------- Grafana panels (21)
-
-export type PanelSlot = 'postgresql' | 'clickhouse' | 'redis' | 'kafka' | 'containers'
-
-export const SLOT: Record<PanelSlot, string> = {
-  postgresql: 'PostgreSQL',
-  clickhouse: 'ClickHouse',
-  redis: 'Redis',
-  kafka: 'Kafka / Redpanda',
-  containers: 'Containers',
-}
-
-export interface GrafanaPanel {
-  id: string
-  slot: PanelSlot
-  title: string
-  dashboard_uid: string
-  dashboard_slug: string
-  panel_id: number
-  org_id: number | null
-  variables: Record<string, string[]>
-}
-
-export const usePanels = (environmentId: string | null) =>
-  useQuery({
-    queryKey: ['monitoring', 'panels', environmentId],
-    queryFn: () =>
-      apiGet<{ can_manage: boolean; panels: GrafanaPanel[] }>(
-        `/monitoring/grafana/panels?environment_id=${encodeURIComponent(environmentId ?? '')}`,
-      ),
-    enabled: Boolean(environmentId),
-    retry: false,
-  })
-
-export const useAddPanel = () =>
-  useMonitoringMutation((b: { environment_id: string; slot: PanelSlot; title: string; url: string }) =>
-    apiPost<GrafanaPanel>('/monitoring/grafana/panels', b),
-  )
-export const useRemovePanel = () => useMonitoringMutation((id: string) => apiPost(`/monitoring/grafana/panels/${id}/delete`))
-
-/** Builds a Grafana address from the configured base and stored panel parts only. */
-export function panelUrl(
-  base: string,
-  p: GrafanaPanel,
-  opts: { solo: boolean; from?: string; theme?: 'light' | 'dark' },
-): string {
-  const root = base.replace(/\/+$/, '')
-  const u = new URL(`${root}/${opts.solo ? 'd-solo' : 'd'}/${encodeURIComponent(p.dashboard_uid)}/${encodeURIComponent(p.dashboard_slug)}`)
-  if (p.org_id !== null) u.searchParams.set('orgId', String(p.org_id))
-  u.searchParams.set(opts.solo ? 'panelId' : 'viewPanel', String(p.panel_id))
-  for (const [name, values] of Object.entries(p.variables)) for (const v of values) u.searchParams.append(`var-${name}`, v)
-  if (opts.from) {
-    u.searchParams.set('from', opts.from)
-    u.searchParams.set('to', 'now')
-  }
-  if (opts.theme) u.searchParams.set('theme', opts.theme)
-  if (opts.solo) u.searchParams.set('refresh', '1m')
-  return u.toString()
-}

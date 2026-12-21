@@ -53,7 +53,7 @@ Phases come from [SPEC.md §11](SPEC.md#11-development-roadmap). Security rules 
 | 19a | Redis simple users: Users tab, three access levels, key and channel patterns, typed delete (D-141) | ✅ Complete: owner accepted 2026-12-18 (D-142) |
 | 19b | Kafka / Redpanda users: SCRAM logins, access presets, Admin-set superusers list (D-143) | ✅ Complete: owner accepted 2026-12-18 (D-144) |
 | 20 | Fix-up batch: Redis Save to ACL file, new password and disconnect, end PostgreSQL sessions on Disable login, SQL stuck-query reaper (D-145) | ✅ Complete: owner accepted 2026-12-18 (D-146) |
-| 21 | New Overview: environment filter, embedded Grafana panels per engine and for containers, container load (alert only), Background jobs and Services cards; Monitoring page removed (D-149) | ✅ Complete: owner accepted 2026-12-21 (D-150) |
+| 21 | New Overview: environment filter, container load (alert only), Background jobs and Services cards; Monitoring page removed (D-149). Embedded Grafana panels removed afterwards (D-151) | ✅ Complete: owner accepted 2026-12-21 (D-150) |
 
 ## Phase 0 completion checklist
 - [x] Repository inspected (it was empty apart from the project brief)
@@ -1013,8 +1013,13 @@ Phase 20 accepted (D-146).
 - [x] CSP `frame-src` rendered at container start from the Grafana origin (`'none'` when unset); invalid values stop the container. Frames are sandboxed and send no referrer.
 - [x] Container performance from Prometheus (current CPU and memory per linked endpoint); heavy load (server CPU ≥ 85 % or memory ≥ 90 %) is shown only, nothing is restarted. Prometheus host/container linking moved here.
 - [x] Endpoint list with the key figures, Needs attention and Recent activity, filtered to the environment; compact Background jobs and Services cards (the full service editor opens from the card).
-- [ ] Owner, on the Grafana server: `allow_embedding = true`; viewers signed in to Grafana in the same browser (or anonymous read-only access). DataCore on another site than Grafana also needs Grafana's `cookie_samesite = none`.
-- [ ] Owner: set `DATACORE_GRAFANA_URL` in `deployment/.env` and restart the stack.
+- [x] ~~Owner: Grafana embedding and `DATACORE_GRAFANA_URL`.~~ Panels shown working with live Staging data, then removed at the owner's request (D-151).
+
+### Grafana panels removed (2026-12-21, D-151)
+- [x] Panel model, routes, link parser and tests removed; migration 0034 drops `grafana_panel` (audit trail kept).
+- [x] `grafana_url` removed from settings, `/monitoring/config` and the Settings page; `DATACORE_GRAFANA_URL` removed from compose files and examples.
+- [x] Web proxy back to fixed security headers with no `frame-src` exception (the entrypoint script and template are gone).
+- [x] Overview: panel sections and the time-range picker removed; Refresh reloads DataCore's own figures.
 
 ### Test results
 | Check | Result |
